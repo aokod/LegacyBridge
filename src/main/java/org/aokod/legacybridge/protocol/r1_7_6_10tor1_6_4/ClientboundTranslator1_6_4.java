@@ -20,6 +20,7 @@ public final class ClientboundTranslator1_6_4 {
     private final ChunkRewriter1_6_4 chunks;
     private int playerEntityId = -1;
     private int dimension;
+    private boolean raining;
 
     public ClientboundTranslator1_6_4(int chunkCompressionLevel) {
         this(LegacyProtocolVersion.R1_6_4, chunkCompressionLevel);
