@@ -1,0 +1,110 @@
+package org.aokod.legacybridge.velocity;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+import org.aokod.legacybridge.protocol.LegacySession;
+import org.slf4j.Logger;
+
+public record PluginConfig(String unsupportedVersionMessage, String defaultHost, int legacyPingProtocol,
+                           int chunkCompressionLevel, boolean debug) {
+
+    static final String FILE_NAME = "config.properties";
+    static final String LOCALHOST = "localhost";
+    /** The longest address a 1.7 handshake can carry. */
+    private static final int MAX_HOST_LENGTH = 255;
+
+    public static PluginConfig defaults() {
+        return fromProperties(defaultProperties(), null);
+    }
+
+    public static PluginConfig load(Path dataDirectory, Logger logger) throws IOException {
+        final Path file = dataDirectory.resolve(FILE_NAME);
+        if (Files.notExists(file)) {
+            Files.createDirectories(dataDirectory);
+            try (InputStream in = defaultsStream()) {
+                Files.copy(in, file);
+            }
+        }
+        final Properties properties = defaultProperties();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        }
+        return fromProperties(properties, logger);
+    }
+
+    public LegacySession.Settings sessionSettings() {
+        return new LegacySession.Settings(unsupportedVersionMessage, defaultHost, chunkCompressionLevel, debug);
+    }
+
+    private static Properties defaultProperties() {
+        final Properties properties = new Properties();
+        try (InputStream in = defaultsStream();
+             Reader reader = new java.io.InputStreamReader(in, StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        } catch (IOException e) {
+            throw new IllegalStateException("The bundled " + FILE_NAME + " is unreadable", e);
+        }
+        return properties;
+    }
+
+    private static InputStream defaultsStream() throws IOException {
+        final InputStream in = PluginConfig.class.getResourceAsStream("/" + FILE_NAME);
+        if (in == null) {
+            throw new IOException("The plugin jar is missing " + FILE_NAME);
+        }
+        return in;
+    }
+
+    static PluginConfig fromProperties(Properties p, Logger logger) {
+        return new PluginConfig(
+                p.getProperty("unsupported-version-message", ""),
+                hostProperty(p, "default-host", logger),
+                intProperty(p, "legacy-ping-protocol", 78, -1, 255, logger),
+                intProperty(p, "chunk-compression-level", 4, 0, 9, logger),
+                Boolean.parseBoolean(p.getProperty("debug", "false").trim()));
+    }
+
+    /** A hostname without port, or {@link #LOCALHOST} if there is none. */
+    private static String hostProperty(Properties p, String key, Logger logger) {
+        final String value = p.getProperty(key, "").trim();
+        if (value.isEmpty()) {
+            return LOCALHOST;
+        }
+        if (value.length() <= MAX_HOST_LENGTH
+                && value.chars().allMatch(c -> Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_')) {
+            return value;
+        }
+        warn(logger, key + " in " + FILE_NAME + " must be a hostname such as play.example.org, without a port; using "
+                + LOCALHOST);
+        return LOCALHOST;
+    }
+
+    private static int intProperty(Properties p, String key, int fallback, int min, int max, Logger logger) {
+        final String value = p.getProperty(key);
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            final int parsed = Integer.parseInt(value.trim());
+            if (parsed >= min && parsed <= max) {
+                return parsed;
+            }
+        } catch (NumberFormatException ignored) {
+            // reported below
+        }
+        warn(logger, key + " in " + FILE_NAME + " must be a whole number from " + min + " to " + max
+                + "; using " + fallback);
+        return fallback;
+    }
+
+    private static void warn(Logger logger, String message) {
+        if (logger != null) {
+            logger.warn(message);
+        }
+    }
+}
