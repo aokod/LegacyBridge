@@ -6,6 +6,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Properties;
 import org.aokod.legacybridge.protocol.LegacySession;
 import org.slf4j.Logger;
@@ -14,6 +15,8 @@ public record PluginConfig(String unsupportedVersionMessage, String defaultHost,
                            int chunkCompressionLevel, boolean debug) {
 
     static final String FILE_NAME = "config.properties";
+    static final String BACKUP_NAME = FILE_NAME + ".old";
+    private static final String VERSION_KEY = "version";
     static final String LOCALHOST = "localhost";
     /** The longest address a 1.7 handshake can carry. */
     private static final int MAX_HOST_LENGTH = 255;
@@ -30,11 +33,54 @@ public record PluginConfig(String unsupportedVersionMessage, String defaultHost,
                 Files.copy(in, file);
             }
         }
-        final Properties properties = defaultProperties();
+        final Properties defaults = defaultProperties();
+        final Properties properties = new Properties();
+        properties.putAll(defaults);
+        properties.remove(VERSION_KEY);
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             properties.load(reader);
         }
+        final int current = version(defaults);
+        final int found = version(properties);
+        if (found < current) {
+            update(file, properties, logger);
+        } else if (found > current) {
+            warn(logger, FILE_NAME + " is from a newer version of the plugin; some settings may be ignored");
+        }
         return fromProperties(properties, logger);
+    }
+
+    private static int version(Properties p) {
+        try {
+            return Integer.parseInt(p.getProperty(VERSION_KEY, "0").trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static void update(Path file, Properties values, Logger logger) {
+        try {
+            final StringBuilder updated = new StringBuilder();
+            try (InputStream in = defaultsStream()) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList()) {
+                    final int equals = line.indexOf('=');
+                    final String key = equals < 0 || line.startsWith("#") ? VERSION_KEY : line.substring(0, equals);
+                    updated.append(key.equals(VERSION_KEY) ? line : key + "=" + escape(values.getProperty(key)))
+                            .append('\n');
+                }
+            }
+            Files.copy(file, file.resolveSibling(BACKUP_NAME), StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(file, updated, StandardCharsets.UTF_8);
+            logger.info("Updated {} for this version; old file moved to {}", FILE_NAME, BACKUP_NAME);
+        } catch (IOException e) {
+            logger.warn("Could not update {}; using existing settings", FILE_NAME, e);
+        }
+    }
+
+    private static String escape(String value) {
+        final String escaped = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+                .replace("\t", "\\t").replace("\f", "\\f");
+        return escaped.startsWith(" ") ? "\\" + escaped : escaped;
     }
 
     public LegacySession.Settings sessionSettings() {
