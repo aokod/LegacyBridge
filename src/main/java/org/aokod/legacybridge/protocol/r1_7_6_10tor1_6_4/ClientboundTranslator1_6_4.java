@@ -264,7 +264,14 @@ public final class ClientboundTranslator1_6_4 {
             case 0x2B -> { // change game state
                 final int reason = in.readUnsignedByte();
                 final float value = in.readFloat();
-                if (reason > 6) {
+                switch (reason) {
+                    case 1 -> rainStrength(0, packets); // "rain starts", and 1.7 clients set the strength to 0
+                    case 2 -> rainStrength(1, packets); // "rain ends", from full strength
+                    case 7 -> rainStrength(value, packets);
+                    default -> {
+                    }
+                }
+                if (reason == 1 || reason == 2 || reason > 6) {
                     return; // 7/8 (rain and thunder strength) are 1.7 additions
                 }
                 packets.begin(0x46);
@@ -398,6 +405,16 @@ public final class ClientboundTranslator1_6_4 {
         }
     }
 
+    private void rainStrength(float strength, LegacyPacketBuffer packets) {
+        final boolean rains = strength > 0.2; // as World.isRaining
+        if (rains != raining) { // told twice, the client would restart its fade
+            raining = rains;
+            packets.begin(0x46);
+            packets.buf().writeByte(rains ? 1 : 2);
+            packets.buf().writeByte(0);
+        }
+    }
+
     private void joinGame(ByteBuf in, LegacyPacketBuffer packets) {
         final ByteBuf out = packets.buf();
         final int entityId = in.readInt();
@@ -408,6 +425,7 @@ public final class ClientboundTranslator1_6_4 {
         final String levelType = ModernTypes.readString(in, MAX);
         this.playerEntityId = entityId;
         this.dimension = dim;
+        this.raining = false;
         packets.begin(0x01);
         out.writeInt(entityId);
         LegacyTypes.writeString(out, legacyLevelType(levelType), 16);
@@ -424,6 +442,9 @@ public final class ClientboundTranslator1_6_4 {
         final int difficulty = in.readUnsignedByte();
         final int gamemode = in.readUnsignedByte();
         final String levelType = ModernTypes.readString(in, MAX);
+        if (dim != dimension) { // else the client keeps its world, and the weather in it
+            this.raining = false;
+        }
         this.dimension = dim;
         packets.begin(0x09);
         out.writeInt(dim);
