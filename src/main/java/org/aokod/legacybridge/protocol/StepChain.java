@@ -1,0 +1,155 @@
+package org.aokod.legacybridge.protocol;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufAllocator;
+import java.util.ArrayList;
+import java.util.List;
+import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
+import org.aokod.legacybridge.protocol.r1_1tor1_0_0_1.Protocolr1_1Tor1_0_0_1;
+import org.aokod.legacybridge.protocol.r1_2_1_3tor1_1.Protocolr1_2_1_3Tor1_1;
+import org.aokod.legacybridge.protocol.r1_2_4_5tor1_2_1_3.Protocolr1_2_4_5Tor1_2_1_3;
+import org.aokod.legacybridge.protocol.r1_3_1_2tor1_2_4_5.Protocolr1_3_1_2Tor1_2_4_5;
+import org.aokod.legacybridge.protocol.r1_4_2tor1_3_1_2.Protocolr1_4_2Tor1_3_1_2;
+import org.aokod.legacybridge.protocol.r1_4_4_5tor1_4_2.Protocolr1_4_4_5Tor1_4_2;
+import org.aokod.legacybridge.protocol.r1_4_6_7tor1_4_4_5.Protocolr1_4_6_7Tor1_4_4_5;
+import org.aokod.legacybridge.protocol.r1_5_2tor1_4_6_7.Protocolr1_5_2Tor1_4_6_7;
+import org.aokod.legacybridge.protocol.r1_6_1tor1_5_2.Protocolr1_6_1Tor1_5_2;
+import org.aokod.legacybridge.protocol.r1_6_2tor1_6_1.Protocolr1_6_2Tor1_6_1;
+
+final class StepChain {
+
+    interface Failure {
+        void failed(boolean clientbound, LegacyStep step, int legacyId, RuntimeException e);
+    }
+
+    private static final int TRIM_CAPACITY = 1 << 18;
+    private static final int INITIAL_CAPACITY = 1024;
+
+    static LegacyStep[] stepsFor(int protocol, int chunkCompressionLevel) {
+        final List<LegacyStep> steps = new ArrayList<>();
+        if (protocol <= LegacyProtocolVersion.R1_6_1) {
+            steps.add(new Protocolr1_6_2Tor1_6_1());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_5_2) {
+            steps.add(new Protocolr1_6_1Tor1_5_2());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_4_7) {
+            steps.add(new Protocolr1_5_2Tor1_4_6_7());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_4_5) {
+            steps.add(new Protocolr1_4_6_7Tor1_4_4_5());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_4_2) {
+            steps.add(new Protocolr1_4_4_5Tor1_4_2());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_3_2) {
+            steps.add(new Protocolr1_4_2Tor1_3_1_2());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_2_5) {
+            steps.add(new Protocolr1_3_1_2Tor1_2_4_5());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_2_3) {
+            steps.add(new Protocolr1_2_4_5Tor1_2_1_3());
+        }
+        if (protocol <= LegacyProtocolVersion.R1_1) {
+            steps.add(new Protocolr1_2_1_3Tor1_1(chunkCompressionLevel));
+        }
+        if (protocol <= LegacyProtocolVersion.R1_0) {
+            steps.add(new Protocolr1_1Tor1_0_0_1());
+        }
+        return steps.toArray(LegacyStep[]::new);
+    }
+
+    private final LegacyStep[] steps;
+    private final Failure failure;
+    private final LegacyPacketBuffer[] down;
+    private final LegacyPacketBuffer[] up;
+
+    StepChain(LegacyStep[] steps, ByteBufAllocator alloc, Failure failure) {
+        this.steps = steps;
+        this.failure = failure;
+        this.down = new LegacyPacketBuffer[steps.length];
+        this.up = new LegacyPacketBuffer[Math.max(1, steps.length)];
+        for (int i = 0; i < down.length; i++) {
+            down[i] = new LegacyPacketBuffer(alloc.heapBuffer(INITIAL_CAPACITY));
+        }
+        for (int i = 0; i < up.length; i++) {
+            up[i] = new LegacyPacketBuffer(alloc.heapBuffer(64));
+        }
+    }
+
+    LegacyPacketBuffer clientboundInput(LegacyPacketBuffer out) {
+        if (steps.length == 0) {
+            return out;
+        }
+        down[0].clear();
+        return down[0];
+    }
+
+    void clientbound(LegacyPacketBuffer out) {
+        for (int s = 0; s < steps.length; s++) {
+            final LegacyPacketBuffer in = down[s];
+            final LegacyPacketBuffer next = s + 1 < steps.length ? down[s + 1] : out;
+            if (next != out) {
+                next.clear();
+            }
+            for (int i = 0; i < in.size(); i++) {
+                run(true, steps[s], in.packet(i), next);
+            }
+        }
+        for (LegacyPacketBuffer stage : down) {
+            trim(stage);
+        }
+    }
+
+    LegacyPacketBuffer serverbound(ByteBuf packet) {
+        final int last = steps.length - 1;
+        up[Math.max(0, last)].clear();
+        if (last < 0) {
+            up[0].add(packet);
+            return up[0];
+        }
+        run(false, steps[last], packet, up[last]);
+        for (int s = last - 1; s >= 0; s--) {
+            up[s].clear();
+            for (int i = 0; i < up[s + 1].size(); i++) {
+                run(false, steps[s], up[s + 1].packet(i), up[s]);
+            }
+        }
+        return up[0];
+    }
+
+    private void run(boolean clientbound, LegacyStep step, ByteBuf packet, LegacyPacketBuffer out) {
+        final int mark = out.buf().writerIndex();
+        final int id = packet.getUnsignedByte(packet.readerIndex());
+        try {
+            if (clientbound) {
+                step.clientbound(packet, out);
+            } else {
+                step.serverbound(packet, out);
+            }
+        } catch (RuntimeException e) {
+            out.truncate(mark);
+            failure.failed(clientbound, step, id, e);
+        }
+    }
+
+    private static void trim(LegacyPacketBuffer stage) {
+        if (stage.buf().capacity() > TRIM_CAPACITY) {
+            stage.clear();
+            stage.buf().capacity(INITIAL_CAPACITY);
+        }
+    }
+
+    void release() {
+        for (LegacyStep step : steps) {
+            step.release();
+        }
+        for (LegacyPacketBuffer stage : down) {
+            stage.buf().release();
+        }
+        for (LegacyPacketBuffer stage : up) {
+            stage.buf().release();
+        }
+    }
+}
