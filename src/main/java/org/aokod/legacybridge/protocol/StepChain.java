@@ -5,6 +5,7 @@ import io.netty.buffer.ByteBufAllocator;
 import java.util.ArrayList;
 import java.util.List;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
+import org.aokod.legacybridge.protocol.r1_0_0_1tob1_8_0_1.Protocolr1_0_0_1Tob1_8_0_1;
 import org.aokod.legacybridge.protocol.r1_1tor1_0_0_1.Protocolr1_1Tor1_0_0_1;
 import org.aokod.legacybridge.protocol.r1_2_1_3tor1_1.Protocolr1_2_1_3Tor1_1;
 import org.aokod.legacybridge.protocol.r1_2_4_5tor1_2_1_3.Protocolr1_2_4_5Tor1_2_1_3;
@@ -52,10 +53,13 @@ final class StepChain {
             steps.add(new Protocolr1_2_4_5Tor1_2_1_3());
         }
         if (protocol <= LegacyProtocolVersion.R1_1) {
-            steps.add(new Protocolr1_2_1_3Tor1_1(chunkCompressionLevel));
+            steps.add(new Protocolr1_2_1_3Tor1_1(chunkCompressionLevel, protocol <= LegacyProtocolVersion.B1_8));
         }
         if (protocol <= LegacyProtocolVersion.R1_0) {
             steps.add(new Protocolr1_1Tor1_0_0_1());
+        }
+        if (protocol <= LegacyProtocolVersion.B1_8) {
+            steps.add(new Protocolr1_0_0_1Tob1_8_0_1());
         }
         return steps.toArray(LegacyStep[]::new);
     }

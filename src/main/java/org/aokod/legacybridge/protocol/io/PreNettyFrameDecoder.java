@@ -28,6 +28,8 @@ public final class PreNettyFrameDecoder {
         final boolean r1_5_2 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_5_2;
         final boolean r1_3_2 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_3_2;
         final boolean r1_2_5 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_2_5;
+        final boolean r1_0 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_0;
+        final boolean b1_8 = protocol >= 0 && protocol <= LegacyProtocolVersion.B1_8;
         final Cursor c = new Cursor(buf);
         try {
             final int id = c.u8();
@@ -50,7 +52,7 @@ public final class PreNettyFrameDecoder {
                             c.string(); // level type
                             c.skip(4 + 4); // as above, but the dimension is a byte
                         }
-                        case LegacyProtocolVersion.R1_0 -> {
+                        case LegacyProtocolVersion.R1_0, LegacyProtocolVersion.B1_8 -> {
                             c.string(); // username
                             c.skip(8 + 4 + 4);
                         }
@@ -75,7 +77,7 @@ public final class PreNettyFrameDecoder {
                         throw unknown(id, protocol);
                     }
                     c.skip(protocol <= LegacyProtocolVersion.R1_1 ? 1 + 2 + 2 + 8 : 4 + 2 + 2);
-                    if (protocol > LegacyProtocolVersion.R1_0) {
+                    if (!r1_0) {
                         c.string();
                     }
                 }
@@ -86,14 +88,14 @@ public final class PreNettyFrameDecoder {
                 case 0x0E -> c.skip(11); // digging: status, x, y, z, face
                 case 0x0F -> { // block placement: x, y, z, direction, item, cursor x/y/z (1.3+)
                     c.skip(10);
-                    c.slot(r1_2_5);
+                    c.slot(r1_2_5, b1_8);
                     c.skip(r1_2_5 ? 0 : 3);
                 }
                 case 0x10 -> c.skip(2); // held item change: short slot
                 case 0x12 -> c.skip(5); // animation: int entity, byte animation
                 case 0x13 -> c.skip(r1_5_2 ? 5 : 9); // entity action: int entity, byte action, int jump boost (1.6+)
-                case 0x1B -> { // steer vehicle: float, float, bool, bool (1.6+); 1.0: an unused position
-                    if (protocol == LegacyProtocolVersion.R1_0) {
+                case 0x1B -> { // steer vehicle: float, float, bool, bool (1.6+); up to 1.0: an unused position
+                    if (r1_0) {
                         c.skip(18);
                         break;
                     }
@@ -105,14 +107,23 @@ public final class PreNettyFrameDecoder {
                 case 0x65 -> c.skip(1); // close window
                 case 0x66 -> { // click window: window, slot, button, action, mode, item
                     c.skip(7);
-                    c.slot(r1_2_5);
+                    c.slot(r1_2_5, b1_8);
                 }
                 case 0x6A -> c.skip(4); // confirm transaction: window, short action, bool
-                case 0x6B -> { // creative inventory action: short slot, item
+                case 0x6B -> { // creative inventory action: short slot, item; Beta 1.8: 4 shorts
                     c.skip(2);
-                    c.slot(r1_2_5);
+                    if (b1_8) {
+                        c.skip(6);
+                    } else {
+                        c.slot(r1_2_5, false);
+                    }
                 }
-                case 0x6C -> c.skip(2); // enchant item
+                case 0x6C -> { // enchant item (1.0+)
+                    if (b1_8) {
+                        throw unknown(id, protocol);
+                    }
+                    c.skip(2);
+                }
                 case 0x82 -> { // update sign: int x, short y, int z, 4 lines
                     c.skip(10);
                     c.string();
@@ -146,7 +157,7 @@ public final class PreNettyFrameDecoder {
                     c.skip(1);
                 }
                 case 0xFA -> { // plugin message (1.1+): string channel, short length, data
-                    if (protocol == LegacyProtocolVersion.R1_0) {
+                    if (r1_0) {
                         throw unknown(id, protocol);
                     }
                     c.string();
@@ -241,11 +252,11 @@ public final class PreNettyFrameDecoder {
             skip(length);
         }
 
-        void slot(boolean r1_2_5) {
+        void slot(boolean r1_2_5, boolean b1_8) {
             final int id = s16();
             if (id >= 0) {
                 skip(3);
-                if (r1_2_5 && !LegacyItems1_2.hasNbt(id)) {
+                if (b1_8 || r1_2_5 && !LegacyItems1_2.hasNbt(id)) {
                     return;
                 }
                 final int nbtLength = s16();

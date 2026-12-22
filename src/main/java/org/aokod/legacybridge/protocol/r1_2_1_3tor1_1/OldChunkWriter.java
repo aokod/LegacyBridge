@@ -35,7 +35,7 @@ final class OldChunkWriter {
         deflater.end();
     }
 
-    void write(ByteBuf packet, boolean sky, OldDoors doors, LegacyPacketBuffer packets) {
+    void write(ByteBuf packet, boolean sky, boolean bright, OldDoors doors, LegacyPacketBuffer packets) {
         packet.skipBytes(1);
         final int chunkX = packet.readInt();
         final int chunkZ = packet.readInt();
@@ -50,7 +50,7 @@ final class OldChunkWriter {
         final Map<Integer, Integer> column = doors.column(chunkX, chunkZ);
         findDoors(primary, full, column);
         if (full) {
-            writeBox(chunkX, chunkZ, 0, SECTIONS, primary, sky, column, packets);
+            writeBox(chunkX, chunkZ, 0, SECTIONS, primary, sky, bright, column, packets);
             return;
         }
         for (int first = 0; first < SECTIONS; first++) {
@@ -59,7 +59,7 @@ final class OldChunkWriter {
                 count++;
             }
             if (count > 0) {
-                writeBox(chunkX, chunkZ, first, count, primary, sky, column, packets);
+                writeBox(chunkX, chunkZ, first, count, primary, sky, bright, column, packets);
                 first += count;
             }
         }
@@ -83,7 +83,7 @@ final class OldChunkWriter {
         }
     }
 
-    private void writeBox(int chunkX, int chunkZ, int first, int count, int primary, boolean sky,
+    private void writeBox(int chunkX, int chunkZ, int first, int count, int primary, boolean sky, boolean bright,
                           Map<Integer, Integer> column, LegacyPacketBuffer packets) {
         final int height = count * 16;
         final int volume = height * AREA;
@@ -96,6 +96,9 @@ final class OldChunkWriter {
         final int metadataOut = volume;
         final int blockLightOut = metadataOut + volume / 2;
         final int skyLightOut = blockLightOut + volume / 2;
+        if (bright) {
+            Arrays.fill(out, skyLightOut, length, (byte) 0xFF);
+        }
 
         for (int section = first; section < first + count; section++) {
             final boolean present = (primary & 1 << section) != 0;

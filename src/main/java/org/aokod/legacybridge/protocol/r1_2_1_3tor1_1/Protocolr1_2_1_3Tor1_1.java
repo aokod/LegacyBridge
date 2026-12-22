@@ -3,8 +3,8 @@ package org.aokod.legacybridge.protocol.r1_2_1_3tor1_1;
 import io.netty.buffer.ByteBuf;
 import java.util.HashMap;
 import java.util.Map;
-import org.aokod.legacybridge.protocol.LegacyProtocolException;
 import org.aokod.legacybridge.protocol.LegacyStep;
+import org.aokod.legacybridge.protocol.io.LegacyEntityData;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
 import org.aokod.legacybridge.protocol.io.LegacyTypes;
 
@@ -28,10 +28,12 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
 
     private final OldDoors doors = new OldDoors();
     private final OldChunkWriter chunks;
+    private final boolean brightEnd;
     private final Map<Integer, Integer> standIns = new HashMap<>();
     private int dimension;
 
-    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel) {
+    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel, boolean brightEnd) {
+        this.brightEnd = brightEnd;
         chunks = new OldChunkWriter(chunkCompressionLevel);
     }
 
@@ -68,7 +70,7 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
                 } else {
                     final int mark = out.buf().writerIndex();
                     out.begin(0x28).writeBytes(packet, base + 1, 4);
-                    if (!copyEntityData(packet, base + 5, end, out.buf())) {
+                    if (!LegacyEntityData.copyBelow(end, packet, base + 5, out.buf())) {
                         out.truncate(mark);
                     }
                 }
@@ -81,7 +83,7 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
                 }
                 out.add(packet);
             }
-            case 0x33 -> chunks.write(packet, dimension == 0, doors, out);
+            case 0x33 -> chunks.write(packet, dimension == 0, brightEnd && dimension == 1, doors, out);
             case 0x34 -> multiBlockChange(packet, out);
             case 0x35 -> blockChange(packet, out);
             case 0x3D -> { // effect: int effect, int x, byte y, int z, int data
@@ -143,34 +145,11 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         if (type == OCELOT || type == IRON_GOLEM) {
             final int end = type == OCELOT ? WOLF_DATA_END : GOLEM_DATA_END;
             standIns.put(entity, end);
-            copyEntityData(in, dataStart, end, o);
+            LegacyEntityData.copyBelow(end, in, dataStart, o);
         } else {
             standIns.remove(entity);
             o.writeBytes(in, dataStart, in.writerIndex() - dataStart);
         }
-    }
-
-    private static boolean copyEntityData(ByteBuf in, int start, int end, ByteBuf out) {
-        boolean any = false;
-        int at = start;
-        for (int key = in.getUnsignedByte(at); key != 0x7F; key = in.getUnsignedByte(at)) {
-            final int length = 1 + switch (key >> 5) {
-                case 0 -> 1;
-                case 1 -> 2;
-                case 2, 3 -> 4;
-                case 4 -> 2 + Math.max(0, in.getShort(at + 1)) * 2;
-                case 5 -> 5;
-                case 6 -> 12;
-                default -> throw new LegacyProtocolException("Unknown entity data type " + (key >> 5));
-            };
-            if ((key & 0x1F) < end) {
-                out.writeBytes(in, at, length);
-                any = true;
-            }
-            at += length;
-        }
-        out.writeByte(0x7F);
-        return any;
     }
 
     private void blockChange(ByteBuf in, LegacyPacketBuffer out) {

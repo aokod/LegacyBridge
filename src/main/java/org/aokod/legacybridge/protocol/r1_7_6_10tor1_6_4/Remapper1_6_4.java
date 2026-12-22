@@ -142,6 +142,7 @@ public final class Remapper1_6_4 {
     private static final int TIER_1_2_1 = 7;
     private static final int TIER_1_1 = 8;
     private static final int TIER_1_0 = 9;
+    private static final int TIER_B1_8 = 10;
 
     private static final Remapper1_6_4 R1_6 = new Remapper1_6_4(TIER_1_6);
     private static final Remapper1_6_4 R1_5 = new Remapper1_6_4(TIER_1_5);
@@ -153,8 +154,12 @@ public final class Remapper1_6_4 {
     private static final Remapper1_6_4 R1_2_1 = new Remapper1_6_4(TIER_1_2_1);
     private static final Remapper1_6_4 R1_1 = new Remapper1_6_4(TIER_1_1);
     private static final Remapper1_6_4 R1_0 = new Remapper1_6_4(TIER_1_0);
+    private static final Remapper1_6_4 B1_8 = new Remapper1_6_4(TIER_B1_8);
 
     public static Remapper1_6_4 forClient(int protocol) {
+        if (protocol <= LegacyProtocolVersion.B1_8) {
+            return B1_8;
+        }
         if (protocol <= LegacyProtocolVersion.R1_0) {
             return R1_0;
         }
@@ -221,6 +226,11 @@ public final class Remapper1_6_4 {
             validBlock[123] = false; // redstone lamps: 1.2
             validBlock[124] = false;
         }
+        if (tier >= TIER_B1_8) {
+            for (int id = 110; id <= 122; id++) {
+                validBlock[id] = false;
+            }
+        }
         for (int state = 0; state < blocks.length; state++) {
             final int mapped = blocks[state];
             int downgraded = downgradeTo1_5_2(mapped >>> 4, mapped & 0xF);
@@ -241,6 +251,9 @@ public final class Remapper1_6_4 {
             }
             if (tier >= TIER_1_1) {
                 downgraded = downgradeTo1_1(downgraded >>> 4, downgraded & 0xF);
+            }
+            if (tier >= TIER_B1_8) {
+                downgraded = downgradeToB1_8(downgraded >>> 4, downgraded & 0xF);
             }
             if (downgraded != mapped) {
                 blocks[state] = (short) downgraded;
@@ -351,6 +364,45 @@ public final class Remapper1_6_4 {
         };
     }
 
+    private static int downgradeToB1_8(int id, int meta) {
+        return switch (id) {
+            case 110 -> 2 << 4; // mycelium -> grass
+            case 111 -> 96 << 4; // lily pad -> closed trapdoor: flat, and can be stood on
+            case 112 -> 45 << 4; // nether brick -> bricks
+            case 113 -> 85 << 4; // nether brick fence -> fence
+            case 114 -> 108 << 4 | meta; // nether brick stairs -> brick stairs
+            case 115 -> 40 << 4; // nether wart -> red mushroom
+            case 116 -> 49 << 4; // enchanting table -> obsidian
+            case 117 -> 61 << 4 | 3; // brewing stand -> furnace
+            case 118 -> 42 << 4; // cauldron -> block of iron
+            case 119 -> 90 << 4; // end portal -> nether portal: seen, and walked through
+            case 120 -> 48 << 4; // end portal frame -> mossy cobblestone
+            case 121 -> 24 << 4; // end stone -> sandstone
+            case 122 -> 49 << 4; // dragon egg -> obsidian
+            default -> id << 4 | meta;
+        };
+    }
+
+    private static int downgradeItemToB1_8(int id, int damage) {
+        return switch (id) {
+            case 369 -> 280 << 16; // blaze rod -> stick
+            case 370 -> 353 << 16; // ghast tear -> sugar
+            case 371 -> 266 << 16; // gold nugget -> gold ingot
+            case 372 -> 40 << 16; // nether wart, brewing stand, cauldron -> what their blocks become
+            case 373 -> (damage & 0x4000) != 0 ? 332 << 16 : 282 << 16; // splash potion -> snowball; others -> mushroom stew
+            case 374 -> 281 << 16; // glass bottle -> bowl, as stew leaves one behind
+            case 375 -> 367 << 16; // spider eye -> rotten flesh: food, though bad
+            case 376 -> 39 << 16; // fermented spider eye -> brown mushroom
+            case 377 -> 348 << 16; // blaze powder -> glowstone dust
+            case 378 -> 341 << 16; // magma cream -> slimeball
+            case 379 -> 61 << 16;
+            case 380 -> 42 << 16;
+            case 381 -> 368 << 16; // eye of ender -> ender pearl
+            case 382 -> 360 << 16; // glistering melon -> melon slice
+            default -> id > 2257 ? 2256 << 16 : id << 16 | (damage & 0xFFFF); // records other than "13" and "cat"
+        };
+    }
+
     private static void block(int id, int meta, int newId, int newMeta) {
         BLOCKS[id << 4 | meta] = (short) (newId << 4 | newMeta);
         BLOCK_NEEDS_REMAP[id] = true;
@@ -381,13 +433,22 @@ public final class Remapper1_6_4 {
     }
 
     public boolean isValidItem(int id) {
+        return isValidItem(id, tier);
+    }
+
+    private boolean isValidItem(int id, int tier) {
         return (id > 0 && id < 256 && validBlock[id])
-            || (id >= 256 && id <= (tier >= TIER_1_0 ? 382 : tier >= TIER_1_1 ? 383 : tier >= TIER_1_2_4 ? 385 : tier >= TIER_1_3 ? 388 : tier >= TIER_1_4_4 ? 400 : tier >= TIER_1_4_6 ? 403 : 408))
+            || (id >= 256 && id <= (tier >= TIER_B1_8 ? 368 : tier >= TIER_1_0 ? 382 : tier >= TIER_1_1 ? 383 : tier >= TIER_1_2_4 ? 385 : tier >= TIER_1_3 ? 388 : tier >= TIER_1_4_4 ? 400 : tier >= TIER_1_4_6 ? 403 : 408))
             || (id >= 417 && id <= 421 && tier == TIER_1_6)
-            || (id >= 2256 && id <= (tier >= TIER_1_4_2 ? 2266 : 2267));
+            || (id >= 2256 && id <= (tier >= TIER_B1_8 ? 2257 : tier >= TIER_1_4_2 ? 2266 : 2267));
     }
 
     public int item(int id, int damage) {
+        final int mapped = itemTo1_0(id, damage);
+        return tier >= TIER_B1_8 ? downgradeItemToB1_8(mapped >>> 16, mapped & 0xFFFF) : mapped;
+    }
+
+    private int itemTo1_0(int id, int damage) {
         if (id == 154 && tier >= TIER_1_4_6) {
             return 380 << 16; // hopper -> the cauldron item, not the cauldron block
         }
@@ -525,7 +586,7 @@ public final class Remapper1_6_4 {
                     break;
             }
         }
-        if (!isValidItem(id)) {
+        if (!isValidItem(id, Math.min(tier, TIER_1_0))) {
             return STONE << 16;
         }
         return id << 16 | (damage & 0xFFFF);
