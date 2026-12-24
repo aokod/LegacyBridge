@@ -53,7 +53,7 @@ public final class LegacyBridge {
         if (config.legacyPingProtocol() >= 0) {
             server.getEventManager().register(this, new LegacyPingListener(config.legacyPingProtocol(), logger));
         }
-        logger.info("Hooked into Velocity's listener; Minecraft Beta 1.8 - 1.6.4 clients will be "
+        logger.info("Hooked into Velocity's listener; Minecraft Beta 1.0 - 1.6.4 clients will be "
                 + "translated to 1.7.10");
     }
 }

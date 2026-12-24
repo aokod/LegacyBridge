@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "org.aokod"
-version = "0.1.0"
+version = "0.2.0"
 description = "Allows client versions 1.6.4 and older to join a Velocity proxy."
 
 val velocityVersion = "4.4.1"

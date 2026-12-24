@@ -7,12 +7,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.Properties;
 import org.aokod.legacybridge.protocol.LegacySession;
+import org.aokod.legacybridge.protocol.flight.Takeoff;
 import org.slf4j.Logger;
 
 public record PluginConfig(String unsupportedVersionMessage, String defaultHost, int legacyPingProtocol,
-                           int chunkCompressionLevel, boolean debug) {
+                           int chunkCompressionLevel, Takeoff glassBlockFlight, boolean debug) {
 
     static final String FILE_NAME = "config.properties";
     static final String BACKUP_NAME = FILE_NAME + ".old";
@@ -84,7 +86,8 @@ public record PluginConfig(String unsupportedVersionMessage, String defaultHost,
     }
 
     public LegacySession.Settings sessionSettings() {
-        return new LegacySession.Settings(unsupportedVersionMessage, defaultHost, chunkCompressionLevel, debug);
+        return new LegacySession.Settings(unsupportedVersionMessage, defaultHost, chunkCompressionLevel, glassBlockFlight,
+                debug);
     }
 
     private static Properties defaultProperties() {
@@ -112,7 +115,8 @@ public record PluginConfig(String unsupportedVersionMessage, String defaultHost,
                 hostProperty(p, "default-host", logger),
                 intProperty(p, "legacy-ping-protocol", 78, -1, 255, logger),
                 intProperty(p, "chunk-compression-level", 4, 0, 9, logger),
-                Boolean.parseBoolean(p.getProperty("debug", "false").trim()));
+                takeoffProperty(p, "glass-block-flight", logger),
+                booleanProperty(p, "debug"));
     }
 
     /** A hostname without port, or {@link #LOCALHOST} if there is none. */
@@ -128,6 +132,29 @@ public record PluginConfig(String unsupportedVersionMessage, String defaultHost,
         warn(logger, key + " in " + FILE_NAME + " must be a hostname such as play.example.org, without a port; using "
                 + LOCALHOST);
         return LOCALHOST;
+    }
+
+    private static Takeoff takeoffProperty(Properties p, String key, Logger logger) {
+        final String value = p.getProperty(key, "false").trim();
+        switch (value.toLowerCase(Locale.ROOT)) {
+            case "false" -> {
+                return Takeoff.NONE;
+            }
+            case "jump" -> {
+                return Takeoff.JUMP;
+            }
+            case "sneak" -> {
+                return Takeoff.SNEAK;
+            }
+            default -> {
+                warn(logger, key + " in " + FILE_NAME + " must be false, jump or sneak; using false");
+                return Takeoff.NONE;
+            }
+        }
+    }
+
+    private static boolean booleanProperty(Properties p, String key) {
+        return Boolean.parseBoolean(p.getProperty(key, "false").trim());
     }
 
     private static int intProperty(Properties p, String key, int fallback, int min, int max, Logger logger) {

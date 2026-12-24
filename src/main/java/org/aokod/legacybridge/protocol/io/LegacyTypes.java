@@ -37,6 +37,55 @@ public final class LegacyTypes {
         }
     }
 
+    public static void writeUtf(ByteBuf buf, String value) {
+        final int start = buf.writerIndex();
+        buf.writeShort(0);
+        for (int i = 0; i < value.length(); i++) {
+            final char c = value.charAt(i);
+            if (c != 0 && c < 0x80) {
+                buf.writeByte(c);
+            } else if (c < 0x800) {
+                buf.writeByte(0xC0 | c >> 6);
+                buf.writeByte(0x80 | c & 0x3F);
+            } else {
+                buf.writeByte(0xE0 | c >> 12);
+                buf.writeByte(0x80 | c >> 6 & 0x3F);
+                buf.writeByte(0x80 | c & 0x3F);
+            }
+        }
+        buf.setShort(start, buf.writerIndex() - start - 2);
+    }
+
+    public static String readUtf(ByteBuf buf) {
+        final int length = buf.readUnsignedShort();
+        if (buf.readableBytes() < length) {
+            throw new LegacyProtocolException("String length " + length + " exceeds the packet");
+        }
+        final int end = buf.readerIndex() + length;
+        final StringBuilder s = new StringBuilder(length);
+        while (buf.readerIndex() < end) {
+            final int b = buf.readUnsignedByte();
+            if (b < 0x80) {
+                s.append((char) b);
+            } else if (b >> 5 == 0b110) {
+                s.append((char) ((b & 0x1F) << 6 | continuation(buf, end)));
+            } else if (b >> 4 == 0b1110) {
+                s.append((char) ((b & 0x0F) << 12 | continuation(buf, end) << 6 | continuation(buf, end)));
+            } else {
+                throw new LegacyProtocolException("Malformed UTF-8 string");
+            }
+        }
+        return s.toString();
+    }
+
+    private static int continuation(ByteBuf buf, int end) {
+        final int b = buf.readerIndex() < end ? buf.readUnsignedByte() : 0;
+        if (b >> 6 != 0b10) {
+            throw new LegacyProtocolException("Malformed UTF-8 string");
+        }
+        return b & 0x3F;
+    }
+
     public static String truncate(String value, int maxLength) {
         if (value.length() <= maxLength) {
             return value;

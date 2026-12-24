@@ -30,16 +30,23 @@ public final class PreNettyFrameDecoder {
         final boolean r1_2_5 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_2_5;
         final boolean r1_0 = protocol >= 0 && protocol <= LegacyProtocolVersion.R1_0;
         final boolean b1_8 = protocol >= 0 && protocol <= LegacyProtocolVersion.B1_8;
-        final Cursor c = new Cursor(buf);
+        final boolean b1_7 = protocol >= 0 && protocol <= LegacyProtocolVersion.B1_7;
+        final boolean b1_4 = protocol >= 0 && protocol <= LegacyProtocolVersion.B1_4;
+        final boolean b1_1 = protocol >= 0 && protocol <= LegacyProtocolVersion.B1_1;
+        final Cursor c = new Cursor(buf, b1_4);
         try {
             final int id = c.u8();
             switch (id) {
-                case 0x00 -> c.skip(4); // keep alive: int id
+                case 0x00 -> c.skip(b1_7 ? 0 : 4); // keep alive: int id (Beta 1.8+)
                 case 0x01 -> { // login (1.2.5 and older): int protocol, then what that version has
                     if (protocol >= 0) {
                         throw unknown(id, protocol);
                     }
                     final int version = c.s32();
+                    if (LegacyProtocolVersion.isSupported(version)
+                            && c.startsWithUtf() != (version <= LegacyProtocolVersion.B1_4)) {
+                        break; // an early Alpha, which counted up to 14 before starting over; refused
+                    }
                     switch (version) {
                         case LegacyProtocolVersion.R1_2_5, LegacyProtocolVersion.R1_2_3 -> {
                             c.string(); // username
@@ -56,13 +63,27 @@ public final class PreNettyFrameDecoder {
                             c.string(); // username
                             c.skip(8 + 4 + 4);
                         }
+                        case LegacyProtocolVersion.B1_7, LegacyProtocolVersion.B1_6, LegacyProtocolVersion.B1_5 -> {
+                            c.string(); // username
+                            c.skip(8 + 1); // seed, dimension
+                        }
+                        case LegacyProtocolVersion.B1_4, LegacyProtocolVersion.B1_3, LegacyProtocolVersion.B1_2,
+                             LegacyProtocolVersion.B1_1 -> {
+                            c.utf(); // username
+                            c.utf(); // "Password"
+                            c.skip(8 + 1);
+                        }
                         default -> { // unsupported, and refused on its protocol alone
                         }
                     }
                 }
                 case 0x02 -> { // handshake: byte protocol, string username, string host, int port
                     if (c.peekU8() == 0) { // 1.2.5 and older: one string, "username;host:port"
-                        c.string();
+                        if (c.startsWithUtf()) {
+                            c.utf();
+                        } else {
+                            c.string();
+                        }
                         break;
                     }
                     c.skip(1);
@@ -76,6 +97,10 @@ public final class PreNettyFrameDecoder {
                     if (!r1_2_5) {
                         throw unknown(id, protocol);
                     }
+                    if (b1_7) { // only the dimension; Beta 1.5: nothing
+                        c.skip(protocol <= LegacyProtocolVersion.B1_5 ? 0 : 1);
+                        break;
+                    }
                     c.skip(protocol <= LegacyProtocolVersion.R1_1 ? 1 + 2 + 2 + 8 : 4 + 2 + 2);
                     if (!r1_0) {
                         c.string();
@@ -88,14 +113,23 @@ public final class PreNettyFrameDecoder {
                 case 0x0E -> c.skip(11); // digging: status, x, y, z, face
                 case 0x0F -> { // block placement: x, y, z, direction, item, cursor x/y/z (1.3+)
                     c.skip(10);
+                    if (b1_1) {
+                        c.slotB1_1();
+                        break;
+                    }
                     c.slot(r1_2_5, b1_8);
                     c.skip(r1_2_5 ? 0 : 3);
                 }
                 case 0x10 -> c.skip(2); // held item change: short slot
                 case 0x12 -> c.skip(5); // animation: int entity, byte animation
-                case 0x13 -> c.skip(r1_5_2 ? 5 : 9); // entity action: int entity, byte action, int jump boost (1.6+)
-                case 0x1B -> { // steer vehicle: float, float, bool, bool (1.6+); up to 1.0: an unused position
-                    if (r1_0) {
+                case 0x13 -> { // entity action (Beta 1.2+): int entity, byte action, int jump boost (1.6+)
+                    if (b1_1) {
+                        throw unknown(id, protocol);
+                    }
+                    c.skip(r1_5_2 ? 5 : 9);
+                }
+                case 0x1B -> { // steer vehicle: float, float, bool, bool (1.6+); Beta 1.3 - 1.0: an unused position
+                    if (r1_0 && protocol > LegacyProtocolVersion.B1_2) {
                         c.skip(18);
                         break;
                     }
@@ -105,12 +139,19 @@ public final class PreNettyFrameDecoder {
                     c.skip(10);
                 }
                 case 0x65 -> c.skip(1); // close window
-                case 0x66 -> { // click window: window, slot, button, action, mode, item
-                    c.skip(7);
+                case 0x66 -> { // click window: window, slot, button, action, mode (Beta 1.5+), item
+                    c.skip(b1_4 ? 6 : 7);
+                    if (b1_1) {
+                        c.slotB1_1();
+                        break;
+                    }
                     c.slot(r1_2_5, b1_8);
                 }
                 case 0x6A -> c.skip(4); // confirm transaction: window, short action, bool
-                case 0x6B -> { // creative inventory action: short slot, item; Beta 1.8: 4 shorts
+                case 0x6B -> { // creative inventory action (Beta 1.8+): short slot, item; Beta 1.8: 4 shorts
+                    if (b1_7) {
+                        throw unknown(id, protocol);
+                    }
                     c.skip(2);
                     if (b1_8) {
                         c.skip(6);
@@ -186,12 +227,14 @@ public final class PreNettyFrameDecoder {
 
     private static final class Cursor {
         private final ByteBuf buf;
+        private final boolean utf;
         private final int start;
         private final int end;
         private int pos;
 
-        Cursor(ByteBuf buf) {
+        Cursor(ByteBuf buf, boolean utf) {
             this.buf = buf;
+            this.utf = utf;
             this.start = buf.readerIndex();
             this.end = buf.writerIndex();
             this.pos = this.start;
@@ -236,7 +279,26 @@ public final class PreNettyFrameDecoder {
             return v;
         }
 
+        boolean startsWithUtf() {
+            need(2);
+            if (buf.getShort(pos) == 0) {
+                return false;
+            }
+            need(3);
+            return buf.getByte(pos + 2) != 0;
+        }
+
+        void utf() {
+            need(2);
+            final int length = buf.getUnsignedShort(pos);
+            skip(2 + length);
+        }
+
         void string() {
+            if (utf) {
+                utf();
+                return;
+            }
             final int length = s16();
             if (length < 0) {
                 throw new LegacyProtocolException("Negative string length " + length);
@@ -250,6 +312,12 @@ public final class PreNettyFrameDecoder {
                 throw new LegacyProtocolException("Negative byte array length " + length);
             }
             skip(length);
+        }
+
+        void slotB1_1() {
+            if (s16() >= 0) {
+                skip(2);
+            }
         }
 
         void slot(boolean r1_2_5, boolean b1_8) {

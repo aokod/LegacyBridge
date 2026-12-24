@@ -5,8 +5,10 @@ import io.netty.buffer.ByteBufAllocator;
 import java.security.MessageDigest;
 import java.util.BitSet;
 import javax.crypto.Cipher;
+import org.aokod.legacybridge.protocol.b1_8_0_1tob1_7_0_3.Protocolb1_8_0_1Tob1_7_0_3;
 import org.aokod.legacybridge.protocol.crypto.LegacyCrypto;
 import org.aokod.legacybridge.protocol.crypto.ServerKeys;
+import org.aokod.legacybridge.protocol.flight.Takeoff;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
 import org.aokod.legacybridge.protocol.io.LegacyTypes;
 import org.aokod.legacybridge.protocol.io.ModernTypes;
@@ -37,7 +39,7 @@ public final class LegacySession {
     }
 
     public record Settings(String unsupportedVersionMessage, String defaultHost, int chunkCompressionLevel,
-                           boolean debug) {
+                           Takeoff glassBlockFlight, boolean debug) {
     }
 
     private static final int MAX_PENDING_CLIENT_BYTES = 1 << 20;
@@ -64,6 +66,8 @@ public final class LegacySession {
     private byte[] verifyToken;
     private ClientboundTranslator1_6_4 clientbound;
     private StepChain steps;
+    private Beta1_2Probe probe;
+    private ByteBuf held;
     private final BitSet warnedPacketIds = new BitSet();
 
     private int protocol = -1;
@@ -122,10 +126,6 @@ public final class LegacySession {
         ByteBuf forward = null;
         try {
             while (state != State.CLOSED && inbound.isReadable()) {
-                if (state == State.HANDSHAKE && isBeta14Handshake()) {
-                    kick(unsupportedVersionMessage("Beta 1.4 or older"));
-                    return;
-                }
                 final int length = PreNettyFrameDecoder.measure(inbound, protocol);
                 if (length < 0) {
                     if (inbound.readableBytes() > MAX_PENDING_CLIENT_BYTES) {
@@ -165,12 +165,15 @@ public final class LegacySession {
         return afterId.getUnsignedByte(afterId.readerIndex()) == 0x00;
     }
 
-    private boolean isBeta14Handshake() {
-        final int start = inbound.readerIndex();
-        return inbound.readableBytes() >= 4
-                && inbound.getUnsignedByte(start) == 0x02
-                && inbound.getUnsignedByte(start + 1) == 0x00
-                && inbound.getUnsignedByte(start + 3) != 0x00;
+    private String readString(ByteBuf packet, int maxLength) {
+        if (!utf) {
+            return LegacyTypes.readString(packet, maxLength);
+        }
+        final String s = LegacyTypes.readUtf(packet);
+        if (s.length() > maxLength) {
+            throw new LegacyProtocolException("String length " + s.length() + " exceeds " + maxLength);
+        }
+        return s;
     }
 
     private void loginPacket(ByteBuf packet) {
@@ -233,17 +236,22 @@ public final class LegacySession {
     }
 
     private boolean refuseUnsupported() {
-        if (LegacyProtocolVersion.isSupported(protocol)) {
+        final boolean alpha = utf && protocol > LegacyProtocolVersion.B1_4;
+        if (LegacyProtocolVersion.isSupported(protocol) && !alpha) {
             return false;
         }
-        final String version = LegacyProtocolVersion.name(protocol);
-        logger.info("Refused {} ({}): Minecraft {} is not supported", username, connection, version);
-        kick(unsupportedVersionMessage(version));
+        refuse(alpha ? "Alpha" : LegacyProtocolVersion.name(protocol));
         return true;
     }
 
+    private void refuse(String version) {
+        logger.info("Refused {} ({}): Minecraft {} is not supported", username, connection, version);
+        kick(unsupportedVersionMessage(version));
+    }
+
     private void oldHandshake(ByteBuf packet) {
-        final String text = LegacyTypes.readString(packet, 16 + 1 + 255 + 6);
+        utf = packet.readableBytes() < 2 + packet.getUnsignedShort(packet.readerIndex()) * 2;
+        final String text = readString(packet, 16 + 1 + 255 + 6);
         final int nameEnd = text.indexOf(';');
         username = nameEnd < 0 ? text : text.substring(0, nameEnd);
         hostname = settings.defaultHost();
@@ -263,7 +271,12 @@ public final class LegacySession {
         debug("{} handshake of 1.2.5 or older: user {}, host {}:{}", connection, username, hostname, port);
         final ByteBuf out = alloc.heapBuffer();
         out.writeByte(0x02);
-        LegacyTypes.writeString(out, "-", 20); // "-": offline mode, the client skips the session server
+        final String serverId = "-"; // offline mode: the client skips the session server
+        if (utf) {
+            LegacyTypes.writeUtf(out, serverId);
+        } else {
+            LegacyTypes.writeString(out, serverId, 20);
+        }
         state = State.OLD_LOGIN;
         send(out);
     }
@@ -273,7 +286,7 @@ public final class LegacySession {
         if (refuseUnsupported()) {
             return;
         }
-        final String name = LegacyTypes.readString(packet, 16);
+        final String name = readString(packet, 16);
         if (!name.equals(username)) {
             throw new LegacyProtocolException("Login as " + name + " after a handshake as " + username);
         }
@@ -301,8 +314,10 @@ public final class LegacySession {
     }
 
     private void startProxyLogin() {
-        clientbound = new ClientboundTranslator1_6_4(protocol, settings.chunkCompressionLevel());
-        steps = new StepChain(StepChain.stepsFor(protocol, settings.chunkCompressionLevel()), alloc, this::stepFailed);
+        newTranslators();
+        if (protocol == LegacyProtocolVersion.B1_2) {
+            probe = new Beta1_2Probe();
+        }
         final ByteBuf frames = alloc.buffer();
         final ByteBuf body = alloc.buffer();
         try {
@@ -327,11 +342,82 @@ public final class LegacySession {
         host.forwardToProxy(frames);
     }
 
+    private void newTranslators() {
+        releaseTranslators();
+        clientbound = new ClientboundTranslator1_6_4(protocol, settings.chunkCompressionLevel());
+        steps = new StepChain(StepChain.stepsFor(protocol, settings.chunkCompressionLevel(), settings.glassBlockFlight()),
+                alloc, this::stepFailed);
+    }
+
+    private void releaseTranslators() {
+        if (clientbound != null) {
+            clientbound.release();
+            clientbound = null;
+        }
+        if (steps != null) {
+            steps.release();
+            steps = null;
+        }
+    }
+
     private void playPacket(ByteBuf packet, ByteBuf forward) {
+        if (probe != null && probe.isSent()) {
+            final Beta1_2Probe.Answer answer = probe.read(packet);
+            if (answer != Beta1_2Probe.Answer.NONE) {
+                probeAnswered(answer);
+                return;
+            }
+        }
         final LegacyPacketBuffer packets = steps.serverbound(packet);
         for (int i = 0; i < packets.size() && state != State.CLOSED; i++) {
             serverboundPacket(packets.packet(i), forward);
         }
+        if (state == State.CLOSED) {
+            return;
+        }
+        final LegacyPacketBuffer answers = steps.answers();
+        if (answers.size() > 0) {
+            send(alloc.heapBuffer(answers.buf().readableBytes()).writeBytes(answers.buf()));
+        }
+    }
+
+    private void probeAnswered(Beta1_2Probe.Answer answer) {
+        switch (answer) {
+            case B1_2 -> {
+                joined(LegacyProtocolVersion.name(protocol));
+                sendHeld(false);
+            }
+            case B1_1_02 -> {
+                joined(LegacyProtocolVersion.B1_1_02_NAME);
+                protocol = LegacyProtocolVersion.B1_1; // the same packets
+                newTranslators();
+                sendHeld(true);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void sendHeld(boolean newTranslators) {
+        probe = null;
+        final ByteBuf frames = held;
+        held = null;
+        final ByteBuf out = alloc.heapBuffer(frames.readableBytes());
+        try {
+            final LegacyPacketBuffer packets = new LegacyPacketBuffer(out);
+            final ByteBuf joinGame = frames.readSlice(readLengthPrefix(frames));
+            if (newTranslators) {
+                proxyFrame(joinGame, packets);
+                packets.clear();
+            }
+            readFrames(frames, packets);
+        } catch (RuntimeException e) {
+            out.release();
+            throw e;
+        } finally {
+            frames.release();
+        }
+        send(out);
     }
 
     private void serverboundPacket(ByteBuf packet, ByteBuf forward) {
@@ -377,7 +463,7 @@ public final class LegacySession {
         } catch (RuntimeException e) {
             logger.warn("Could not read what the proxy sent to {} ({})", username, connection, e);
             out.clear();
-            ClientboundTranslator1_6_4.writeDisconnect(out, PROTOCOL_ERROR_MESSAGE);
+            writeKick(out, PROTOCOL_ERROR_MESSAGE);
             state = State.CLOSED;
             host.close();
         } finally {
@@ -471,6 +557,15 @@ public final class LegacySession {
     }
 
     private void playFrame(int id, ByteBuf frame, LegacyPacketBuffer out) {
+        if (probe != null && probe.isSent()) {
+            if (id != 0x40) {
+                hold(id, frame);
+                return;
+            }
+            probe = null; // disconnect: the proxy closes the connection after it, and both versions can read a kick
+        } else if (probe != null && id == 0x01) { // join game
+            hold(id, frame.slice());
+        }
         final LegacyPacketBuffer legacy = steps.clientboundInput(out);
         final int start = legacy.buf().writerIndex();
         try {
@@ -486,9 +581,21 @@ public final class LegacySession {
             }
         }
         steps.clientbound(out);
+        if (probe != null && id == 0x01) {
+            probe.send(out);
+        }
         if (id == 0x40) { // disconnect; the proxy closes the connection after it
             state = State.CLOSED;
         }
+    }
+
+    private void hold(int id, ByteBuf frame) {
+        if (held == null) {
+            held = alloc.heapBuffer();
+        }
+        ModernTypes.writeVarInt(held, ModernTypes.varIntSize(id) + frame.readableBytes());
+        ModernTypes.writeVarInt(held, id);
+        held.writeBytes(frame);
     }
 
     private void proxyLoginFrame(int id, ByteBuf frame, LegacyPacketBuffer out) {
@@ -496,12 +603,14 @@ public final class LegacySession {
             case 0x00 -> { // disconnect
                 final String reason = LegacyText.jsonToLegacy(ModernTypes.readString(frame, Short.MAX_VALUE));
                 debug("{}: proxy refused the login: {}", connection, reason);
-                ClientboundTranslator1_6_4.writeDisconnect(out.buf(), reason);
+                writeKick(out.buf(), reason);
                 state = State.CLOSED;
             }
             case 0x02 -> { // login success: the client is already in the 1.6.4 equivalent of play
                 state = State.PLAY;
-                logger.info("{} ({}) joined with Minecraft {}", username, connection, LegacyProtocolVersion.name(protocol));
+                if (probe == null) { // else once its version is known
+                    joined(LegacyProtocolVersion.name(protocol));
+                }
             }
             default -> {
                 if (id == 0x01 && isEncryptionRequest(frame)) {
@@ -509,8 +618,7 @@ public final class LegacySession {
                             + "join in offline mode (online-mode = false, and no plugin forcing it in PreLoginEvent; "
                             + "for Limbo Handler, set mojang.offline-legacy-clients: true on the route)",
                             username, connection);
-                    ClientboundTranslator1_6_4.writeDisconnect(out.buf(),
-                            String.format(ONLINE_MODE_MESSAGE, LegacyProtocolVersion.name(protocol)));
+                    writeKick(out.buf(), String.format(ONLINE_MODE_MESSAGE, LegacyProtocolVersion.name(protocol)));
                     state = State.CLOSED;
                     host.close();
                     return;
@@ -521,6 +629,10 @@ public final class LegacySession {
                 playFrame(id, frame, out);
             }
         }
+    }
+
+    private void joined(String version) {
+        logger.info("{} ({}) joined with Minecraft {}", username, connection, version);
     }
 
     private void stepFailed(boolean clientbound, LegacyStep step, int legacyId, RuntimeException e) {
@@ -566,12 +678,28 @@ public final class LegacySession {
         host.sendToClient(data);
     }
 
+    private void writeKick(ByteBuf out, String legacyText) {
+        String text = legacyText;
+        if (utf || protocol >= 0 && protocol <= LegacyProtocolVersion.R1_2_3) {
+            text = LegacyText.colorsOnly(text, 'f');
+        }
+        if (utf || protocol >= 0 && protocol <= LegacyProtocolVersion.B1_7) {
+            text = Protocolb1_8_0_1Tob1_7_0_3.kickReason(text);
+        }
+        if (utf) {
+            out.writeByte(0xFF);
+            LegacyTypes.writeUtf(out, text);
+        } else {
+            ClientboundTranslator1_6_4.writeDisconnect(out, text);
+        }
+    }
+
     public void kick(String legacyText) {
         if (state == State.CLOSED) {
             return;
         }
         final ByteBuf out = alloc.heapBuffer();
-        ClientboundTranslator1_6_4.writeDisconnect(out, legacyText);
+        writeKick(out, legacyText);
         state = State.CLOSED;
         send(out);
         host.close();
@@ -620,13 +748,10 @@ public final class LegacySession {
             scratch.release();
             scratch = null;
         }
-        if (clientbound != null) {
-            clientbound.release();
-            clientbound = null;
+        if (held != null) {
+            held.release();
+            held = null;
         }
-        if (steps != null) {
-            steps.release();
-            steps = null;
-        }
+        releaseTranslators();
     }
 }

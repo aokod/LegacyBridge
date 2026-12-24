@@ -15,6 +15,15 @@ public final class LegacyText {
 
     public static final char SECTION = '\u00A7';
 
+    private static final int CHAT_WIDTH = 320;
+    private static final String CHAR_WIDTHS = "4256666355562626"
+        + "6666666666225656"
+        + "7666666664666666"
+        + "6666666666646466"
+        + "3666665662653666"
+        + "666646666665257";
+    private static final int WIDEST_CHAR = 9;
+
     private static final String COLOR_CODES = "0123456789abcdef";
     private static final String[] COLOR_NAMES = {
         "black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
@@ -155,26 +164,71 @@ public final class LegacyText {
     }
 
     public static List<String> splitLines(String text, int max) {
+        return splitLines(text, max, Integer.MAX_VALUE);
+    }
+
+    public static List<String> splitChat(String text, int max) {
+        return splitLines(text, max, CHAT_WIDTH);
+    }
+
+    private static List<String> splitLines(String text, int max, int maxWidth) {
         if (max < 32) {
             throw new IllegalArgumentException("Line length " + max + " leaves no room for carried formatting");
         }
         final List<String> lines = new ArrayList<>();
         String rest = text;
-        while (rest.length() > max) {
-            int cut = max;
-            final int space = rest.lastIndexOf(' ', max);
-            final boolean atSpace = space > max / 2;
-            if (atSpace) {
-                cut = space;
-            } else if (rest.charAt(cut - 1) == SECTION || Character.isHighSurrogate(rest.charAt(cut - 1))) {
-                cut--; // keep a § code or a surrogate pair together
+        int cut;
+        while ((cut = fitting(rest, max, maxWidth)) < rest.length()) {
+            int next = cut;
+            if (rest.charAt(cut) == '\n') {
+                next++;
+            } else {
+                final int space = rest.lastIndexOf(' ', cut);
+                if (space > cut / 2) {
+                    cut = space;
+                    next = space + 1;
+                }
             }
             final String line = rest.substring(0, cut);
-            lines.add(line);
-            rest = activeFormat(line) + rest.substring(atSpace ? cut + 1 : cut);
+            lines.add(withoutTrailingCodes(line));
+            rest = activeFormat(line) + rest.substring(next);
         }
-        lines.add(rest);
+        rest = withoutTrailingCodes(rest);
+        if (lines.isEmpty() || !rest.isEmpty()) {
+            lines.add(rest);
+        }
         return lines;
+    }
+
+    private static int fitting(String text, int max, int maxWidth) {
+        int length = 0;
+        int width = 0;
+        while (length < text.length() && text.charAt(length) != '\n') {
+            final char c = text.charAt(length);
+            final boolean pair = length + 1 < text.length() && (c == SECTION || Character.isHighSurrogate(c));
+            width += c == SECTION && pair ? 0 : width(c);
+            if (length + (pair ? 2 : 1) > max || width > maxWidth) {
+                break;
+            }
+            length += pair ? 2 : 1;
+        }
+        return length;
+    }
+
+    private static int width(char c) {
+        return c >= ' ' && c < 0x7F ? CHAR_WIDTHS.charAt(c - ' ') - '0' : WIDEST_CHAR;
+    }
+
+    public static String withoutTrailingCodes(String text) {
+        int end = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == SECTION) {
+                i++;
+            } else {
+                end = i + 1;
+            }
+        }
+        return text.substring(0, end);
     }
 
     static String activeFormat(String text) {
@@ -216,7 +270,7 @@ public final class LegacyText {
                 out.append(SECTION).append(code);
             }
         }
-        return out.toString();
+        return withoutTrailingCodes(out.toString());
     }
 
     public static String stripCodes(String text) {

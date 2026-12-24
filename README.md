@@ -20,7 +20,7 @@ Instead of a separate proxy, we can use a plugin to wrap Velocity's server chann
 LegacyBridge supports connecting to the server from any of the following client versions:
 
 - [X] Release (1.6.4 - 1.0)
-- [ ] Beta (b1.8.1 - b1.0)
+- [X] Beta (b1.8.1 - b1.0)
 - [ ] Alpha (a1.2.6 - a1.0.15)
 - [ ] Classic (c0.30 including CPE - c0.0.15)
 
