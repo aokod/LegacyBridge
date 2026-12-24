@@ -4,6 +4,7 @@ import io.netty.buffer.ByteBuf;
 import java.util.HashMap;
 import java.util.Map;
 import org.aokod.legacybridge.protocol.LegacyStep;
+import org.aokod.legacybridge.protocol.flight.OpenAir;
 import org.aokod.legacybridge.protocol.io.LegacyEntityData;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
 import org.aokod.legacybridge.protocol.io.LegacyTypes;
@@ -29,11 +30,13 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
     private final OldDoors doors = new OldDoors();
     private final OldChunkWriter chunks;
     private final boolean brightEnd;
+    private final OpenAir air;
     private final Map<Integer, Integer> standIns = new HashMap<>();
     private int dimension;
 
-    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel, boolean brightEnd) {
+    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel, boolean brightEnd, OpenAir air) {
         this.brightEnd = brightEnd;
+        this.air = air;
         chunks = new OldChunkWriter(chunkCompressionLevel);
     }
 
@@ -76,14 +79,22 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
                 }
             }
             case 0x32 -> { // pre-chunk: int x, int z, bool load
+                final int chunkX = packet.getInt(base + 1);
+                final int chunkZ = packet.getInt(base + 5);
                 if (packet.getBoolean(base + 9)) {
-                    doors.load(packet.getInt(base + 1), packet.getInt(base + 5));
+                    doors.load(chunkX, chunkZ);
+                    if (air != null) {
+                        air.load(chunkX, chunkZ);
+                    }
                 } else {
-                    doors.unload(packet.getInt(base + 1), packet.getInt(base + 5));
+                    doors.unload(chunkX, chunkZ);
+                    if (air != null) {
+                        air.unload(chunkX, chunkZ);
+                    }
                 }
                 out.add(packet);
             }
-            case 0x33 -> chunks.write(packet, dimension == 0, brightEnd && dimension == 1, doors, out);
+            case 0x33 -> chunks.write(packet, dimension == 0, brightEnd && dimension == 1, doors, air, out);
             case 0x34 -> multiBlockChange(packet, out);
             case 0x35 -> blockChange(packet, out);
             case 0x3D -> { // effect: int effect, int x, byte y, int z, int data
@@ -107,8 +118,7 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         LegacyTypes.readString(in, 16);
         LegacyTypes.writeString(o, FLAT, 16);
         o.writeInt(in.readInt()); // game mode
-        doors.clear();
-        standIns.clear();
+        newWorld();
         dimension = in.readInt();
         o.writeByte(dimension);
         o.writeByte(in.readByte()); // difficulty
@@ -117,13 +127,20 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         o.writeByte(in.readByte()); // max players
     }
 
+    private void newWorld() {
+        doors.clear();
+        standIns.clear();
+        if (air != null) {
+            air.clear();
+        }
+    }
+
     private void respawn(ByteBuf in, LegacyPacketBuffer out) {
         final int base = in.readerIndex();
         final int newDimension = in.getInt(base + 1);
         if (newDimension != dimension) { // else the client keeps its world
             dimension = newDimension;
-            doors.clear();
-            standIns.clear();
+            newWorld();
         }
         final ByteBuf o = out.begin(0x09);
         o.writeByte(dimension);
@@ -161,6 +178,9 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         final Map<Integer, Integer> column = doors.column(x >> 4, z >> 4);
         final int position = OldDoors.position(x, y, z);
         OldDoors.set(column, position, id, in.getUnsignedByte(base + 11));
+        if (air != null) {
+            air.set(x, y, z, id);
+        }
         if (!OldDoors.isDoor(id)) {
             if (y < HEIGHT) {
                 out.add(in);
@@ -196,6 +216,9 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         for (int i = 0; i < count; i++) {
             final int record = in.getInt(records + i * 4);
             OldDoors.set(column, position(record), record >> 4 & 0xFF, record & 0xF);
+            if (air != null) {
+                air.set(chunkX << 4 | record >>> 28, record >> 16 & 0xFF, chunkZ << 4 | record >> 24 & 0xF, record >> 4 & 0xFF);
+            }
         }
         final int[] changes = new int[count * 2];
         int size = 0;

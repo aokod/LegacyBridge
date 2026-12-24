@@ -71,6 +71,7 @@ public final class LegacySession {
     private final BitSet warnedPacketIds = new BitSet();
 
     private int protocol = -1;
+    private boolean utf;
     private String username;
     private String hostname;
     private int port;

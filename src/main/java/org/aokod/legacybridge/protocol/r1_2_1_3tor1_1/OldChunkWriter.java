@@ -7,6 +7,7 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import org.aokod.legacybridge.protocol.LegacyProtocolException;
+import org.aokod.legacybridge.protocol.flight.OpenAir;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
 
 final class OldChunkWriter {
@@ -35,7 +36,7 @@ final class OldChunkWriter {
         deflater.end();
     }
 
-    void write(ByteBuf packet, boolean sky, boolean bright, OldDoors doors, LegacyPacketBuffer packets) {
+    void write(ByteBuf packet, boolean sky, boolean bright, OldDoors doors, OpenAir air, LegacyPacketBuffer packets) {
         packet.skipBytes(1);
         final int chunkX = packet.readInt();
         final int chunkZ = packet.readInt();
@@ -49,6 +50,9 @@ final class OldChunkWriter {
 
         final Map<Integer, Integer> column = doors.column(chunkX, chunkZ);
         findDoors(primary, full, column);
+        if (air != null) {
+            air.write(chunkX, chunkZ, full, primary, in);
+        }
         if (full) {
             writeBox(chunkX, chunkZ, 0, SECTIONS, primary, sky, bright, column, packets);
             return;

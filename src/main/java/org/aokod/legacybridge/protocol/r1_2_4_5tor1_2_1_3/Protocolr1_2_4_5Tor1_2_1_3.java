@@ -8,6 +8,12 @@ import org.aokod.legacybridge.protocol.text.LegacyText;
 
 public final class Protocolr1_2_4_5Tor1_2_1_3 implements LegacyStep {
 
+    private final boolean keepAbilities;
+
+    public Protocolr1_2_4_5Tor1_2_1_3(boolean keepAbilities) {
+        this.keepAbilities = keepAbilities;
+    }
+
     @Override
     public void clientbound(ByteBuf packet, LegacyPacketBuffer out) {
         final int base = packet.readerIndex();
@@ -16,6 +22,13 @@ public final class Protocolr1_2_4_5Tor1_2_1_3 implements LegacyStep {
             case 0x03, 0xFF -> { // chat, disconnect: a string on white
                 packet.skipBytes(1);
                 copyText(packet, out.begin(id), 'f');
+            }
+            case 0x14 -> { // spawn player: int entity, string name, ...
+                final ByteBuf o = out.begin(0x14);
+                o.writeBytes(packet, base + 1, 4);
+                packet.readerIndex(base + 5);
+                copyText(packet, o, 'f');
+                o.writeBytes(packet);
             }
             case 0x64 -> { // open window: byte window, byte type, string title, byte slots
                 final ByteBuf o = out.begin(0x64);
@@ -32,7 +45,16 @@ public final class Protocolr1_2_4_5Tor1_2_1_3 implements LegacyStep {
                     copyText(packet, o, '0');
                 }
             }
+            case 0xC9 -> { // player list: string name, ...
+                packet.skipBytes(1);
+                final ByteBuf o = out.begin(0xC9);
+                copyText(packet, o, 'f');
+                o.writeBytes(packet);
+            }
             case 0xCA -> { // player abilities: 1.2.4
+                if (keepAbilities) {
+                    out.add(packet);
+                }
             }
             default -> out.add(packet);
         }

@@ -9,7 +9,6 @@ public interface LegacyStep {
 
     void serverbound(ByteBuf packet, LegacyPacketBuffer out);
 
-     */
     default void answer(LegacyPacketBuffer out) {
     }
 

@@ -27,6 +27,12 @@ public final class Protocolr1_4_2Tor1_3_1_2 implements LegacyStep {
     private static final int WITHER_SKULL = 66;
     private static final int ITEM_FRAME = 71;
 
+    private static final int HURT = 2;
+    private static final int CRITICAL_HIT = 6;
+
+    private static final String NEW_PAINTING = "Wither";
+    private static final String OLD_PAINTING = "SkullAndRoses";
+
     private static final int LAST_POTION = 19;
 
     private static final int FURNACE_WINDOW = 2;
@@ -59,6 +65,7 @@ public final class Protocolr1_4_2Tor1_3_1_2 implements LegacyStep {
             Map.entry("mob.zombie.hurt", "mob.zombiehurt"));
 
     private final Set<Integer> standIns = new HashSet<>();
+    private final Set<Integer> players = new HashSet<>();
     private int anvilWindow = NONE;
 
     // ---------------------------------------------------------------------------------------------
@@ -71,11 +78,22 @@ public final class Protocolr1_4_2Tor1_3_1_2 implements LegacyStep {
             case 0x01, 0x09 -> { // login, respawn: a new world
                 standIns.clear();
                 anvilWindow = NONE;
+                if (id == 0x01) {
+                    players.clear();
+                    players.add(packet.getInt(base + 1));
+                }
                 out.add(packet);
             }
             case 0x04 -> // time: 1.4 has the world's age, then the time of day; 1.3 only the time
                 out.begin(0x04).writeLong(packet.getLong(base + 9));
+            case 0x12 -> { // animation: int entity, byte animation
+                final int animation = packet.getByte(base + 5);
+                if (animation == HURT || animation >= CRITICAL_HIT || players.contains(packet.getInt(base + 1))) {
+                    out.add(packet);
+                }
+            }
             case 0x14 -> { // spawn player: int, string, 3 ints, 2 bytes, short, entity data
+                players.add(packet.getInt(base + 1));
                 final int nameLength = packet.getShort(base + 5);
                 rewriteEntityData(packet, base + 1 + 4 + 2 + Math.max(0, nameLength) * 2 + 12 + 2 + 2, ANY_INDEX, out);
             }
@@ -87,6 +105,7 @@ public final class Protocolr1_4_2Tor1_3_1_2 implements LegacyStep {
                 final int count = packet.getUnsignedByte(base + 1);
                 for (int i = 0; i < count; i++) {
                     standIns.remove(packet.getInt(base + 2 + i * 4));
+                    players.remove(packet.getInt(base + 2 + i * 4));
                 }
                 out.add(packet);
             }
@@ -173,11 +192,13 @@ public final class Protocolr1_4_2Tor1_3_1_2 implements LegacyStep {
     }
 
     private static void painting(ByteBuf in, LegacyPacketBuffer out) {
-        final int base = in.readerIndex();
-        final int directionAt = in.writerIndex() - 4;
-        final int direction = in.getInt(directionAt);
+        in.skipBytes(1);
         final ByteBuf o = out.begin(0x19);
-        o.writeBytes(in, base + 1, directionAt - base - 1);
+        o.writeInt(in.readInt());
+        final String title = LegacyTypes.readString(in, LegacyTypes.MAX_STRING);
+        LegacyTypes.writeString(o, title.equals(NEW_PAINTING) ? OLD_PAINTING : title, LegacyTypes.MAX_STRING);
+        o.writeBytes(in, 3 * 4);
+        final int direction = in.readInt();
         o.writeInt(direction == 0 ? 2 : direction == 2 ? 0 : direction);
     }
 

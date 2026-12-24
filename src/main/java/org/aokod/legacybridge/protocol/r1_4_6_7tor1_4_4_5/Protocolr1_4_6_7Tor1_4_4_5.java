@@ -19,6 +19,9 @@ public final class Protocolr1_4_6_7Tor1_4_4_5 implements LegacyStep {
     }
 
     private final Map<Integer, PendingItem> pendingItems = new HashMap<>();
+    private int slot;
+    private boolean slotDue;
+
 
     @Override
     public void clientbound(ByteBuf packet, LegacyPacketBuffer out) {
@@ -26,10 +29,12 @@ public final class Protocolr1_4_6_7Tor1_4_4_5 implements LegacyStep {
         switch (id) {
             case 0x01, 0x09 -> { // login, respawn: a new world
                 pendingItems.clear();
+                slot = 0;
+                slotDue = false;
                 out.add(packet);
             }
-            case 0x10 -> { // held item change: serverbound only in 1.4.5
-            }
+            case 0x10 -> // held item change (short slot): serverbound only in 1.4.5
+                slotDue = packet.getShort(packet.readerIndex() + 1) != slot;
             case 0x17 -> spawnObject(packet, out);
             case 0x1D -> { // destroy entities: byte count, ints
                 final int count = packet.getUnsignedByte(packet.readerIndex() + 1);
@@ -156,7 +161,14 @@ public final class Protocolr1_4_6_7Tor1_4_4_5 implements LegacyStep {
 
     @Override
     public void serverbound(ByteBuf packet, LegacyPacketBuffer out) {
-        out.add(packet); // 1.4.4's packets are 1.4.6's
+        if (packet.getUnsignedByte(packet.readerIndex()) == 0x10) {
+            slot = packet.getShort(packet.readerIndex() + 1);
+            slotDue = false;
+        } else if (slotDue) {
+            slotDue = false;
+            out.begin(0x10).writeShort(slot);
+        }
+        out.add(packet);
     }
 
     /** For tests: entities spawned as dropped items, still waiting for their stack. */

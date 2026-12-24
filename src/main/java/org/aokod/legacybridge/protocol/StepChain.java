@@ -38,6 +38,7 @@ final class StepChain {
 
     static LegacyStep[] stepsFor(int protocol, int chunkCompressionLevel, Takeoff glassBlockFlight) {
         final List<LegacyStep> steps = new ArrayList<>();
+        final OpenAir air = glassBlockFlight != Takeoff.NONE && protocol <= LegacyProtocolVersion.B1_7 ? new OpenAir() : null;
         if (protocol <= LegacyProtocolVersion.R1_6_1) {
             steps.add(new Protocolr1_6_2Tor1_6_1());
         }
@@ -102,6 +103,7 @@ final class StepChain {
     private final Failure failure;
     private final LegacyPacketBuffer[] down;
     private final LegacyPacketBuffer[] up;
+    private final LegacyPacketBuffer answers;
 
     StepChain(LegacyStep[] steps, ByteBufAllocator alloc, Failure failure) {
         this.steps = steps;

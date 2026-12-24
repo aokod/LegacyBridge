@@ -43,10 +43,15 @@ public final class Protocolr1_6_1Tor1_5_2 implements LegacyStep {
             "mob.villager.death", "mob.villager.defaultdeath",
             "random.wood_click", "random.wood click");
 
+    private final boolean narrowChat;
     private final Map<Integer, Integer> entities = new HashMap<>();
     private int playerId = -1;
     private int vehicleId = -1;
     private boolean sneaking;
+
+    public Protocolr1_6_1Tor1_5_2(boolean narrowChat) {
+        this.narrowChat = narrowChat;
+    }
 
     // ---------------------------------------------------------------------------------------------
 
@@ -132,10 +137,13 @@ public final class Protocolr1_6_1Tor1_5_2 implements LegacyStep {
         vehicleId = -1;
     }
 
-    private static void chat(ByteBuf in, LegacyPacketBuffer out) {
+    private void chat(ByteBuf in, LegacyPacketBuffer out) {
         in.skipBytes(1);
         final String text = LegacyText.jsonToLegacy(LegacyTypes.readString(in, LegacyTypes.MAX_STRING));
-        for (String line : LegacyText.splitLines(text, CHAT_MAX)) {
+        final List<String> lines = narrowChat
+                ? LegacyText.splitChat(LegacyText.colorsOnly(text, 'f'), CHAT_MAX)
+                : LegacyText.splitLines(text, CHAT_MAX);
+        for (String line : lines) {
             LegacyTypes.writeString(out.begin(0x03), line, CHAT_MAX);
         }
     }
