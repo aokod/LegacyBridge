@@ -15,6 +15,7 @@ final class ChunkRewriter1_6_4 {
     private static final byte[] NO_SKY_LIGHT = new byte[16 * NIBBLES];
 
     private final Remapper1_6_4 remap;
+    private final UnderwaterPlants plants;
     private final boolean splitBulksWithoutSky;
     private final boolean r1_2_5;
     private final Inflater inflater = new Inflater();

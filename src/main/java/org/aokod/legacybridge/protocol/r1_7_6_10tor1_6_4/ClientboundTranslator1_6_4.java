@@ -17,6 +17,7 @@ public final class ClientboundTranslator1_6_4 {
     private static final double EYE_HEIGHT = 1.62F;
 
     private final Remapper1_6_4 remap;
+    private final UnderwaterPlants plants = new UnderwaterPlants();
     private final ChunkRewriter1_6_4 chunks;
     private int playerEntityId = -1;
     private int dimension;
@@ -28,7 +29,7 @@ public final class ClientboundTranslator1_6_4 {
 
     public ClientboundTranslator1_6_4(int clientProtocol, int chunkCompressionLevel) {
         this.remap = Remapper1_6_4.forClient(clientProtocol);
-        this.chunks = new ChunkRewriter1_6_4(remap,
+        this.chunks = new ChunkRewriter1_6_4(remap, plants,
             // 1.1's step takes every chunk apart again and compresses it itself.
             clientProtocol <= LegacyProtocolVersion.R1_1 ? 0 : chunkCompressionLevel,
             clientProtocol <= LegacyProtocolVersion.R1_4_5, clientProtocol <= LegacyProtocolVersion.R1_2_5);
@@ -214,7 +215,7 @@ public final class ClientboundTranslator1_6_4 {
                 final int z = in.readInt();
                 final int blockId = ModernTypes.readVarInt(in);
                 final int meta = in.readUnsignedByte();
-                final int mapped = remap.block(blockId << 4 | (meta & 0xF));
+                final int mapped = remap.block(plants.block(x, y, z, blockId << 4 | (meta & 0xF)));
                 packets.begin(0x35);
                 out.writeInt(x);
                 out.writeByte(y);
@@ -427,6 +428,7 @@ public final class ClientboundTranslator1_6_4 {
         this.playerEntityId = entityId;
         this.dimension = dim;
         this.raining = false;
+        plants.clear();
         packets.begin(0x01);
         out.writeInt(entityId);
         LegacyTypes.writeString(out, legacyLevelType(levelType), 16);
@@ -445,6 +447,7 @@ public final class ClientboundTranslator1_6_4 {
         final String levelType = ModernTypes.readString(in, MAX);
         if (dim != dimension) { // else the client keeps its world, and the weather in it
             this.raining = false;
+            plants.clear();
         }
         this.dimension = dim;
         packets.begin(0x09);
@@ -541,8 +544,10 @@ public final class ClientboundTranslator1_6_4 {
     private void multiBlockChange(ByteBuf in, LegacyPacketBuffer packets) {
         final ByteBuf out = packets.buf();
         packets.begin(0x34);
-        out.writeInt(in.readInt());
-        out.writeInt(in.readInt());
+        final int chunkX = in.readInt();
+        final int chunkZ = in.readInt();
+        out.writeInt(chunkX);
+        out.writeInt(chunkZ);
         final int count = in.readUnsignedShort();
         final int size = in.readInt();
         out.writeShort(count);
@@ -550,7 +555,8 @@ public final class ClientboundTranslator1_6_4 {
         final int records = size / 4;
         for (int i = 0; i < records; i++) {
             final int record = in.readInt(); // x:4 z:4 y:8 id:12 meta:4
-            final int mapped = remap.block(record & 0xFFFF);
+            final int mapped = remap.block(plants.block(chunkX << 4 | record >>> 28, record >>> 16 & 0xFF,
+                    chunkZ << 4 | record >>> 24 & 0xF, record & 0xFFFF));
             out.writeInt(record & 0xFFFF0000 | mapped & 0xFFFF);
         }
         out.writeBytes(in, size - records * 4);
