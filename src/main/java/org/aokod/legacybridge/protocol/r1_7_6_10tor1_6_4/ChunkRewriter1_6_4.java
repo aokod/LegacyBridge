@@ -22,8 +22,9 @@ final class ChunkRewriter1_6_4 {
     private byte[] data = new byte[0];
     private byte[] compressed = new byte[0];
 
-    ChunkRewriter1_6_4(Remapper1_6_4 remap, int compressionLevel, boolean splitBulksWithoutSky, boolean r1_2_5) {
+    ChunkRewriter1_6_4(Remapper1_6_4 remap, UnderwaterPlants plants, int compressionLevel, boolean splitBulksWithoutSky, boolean r1_2_5) {
         this.remap = remap;
+        this.plants = plants;
         this.splitBulksWithoutSky = splitBulksWithoutSky;
         this.r1_2_5 = r1_2_5;
         this.deflater = new Deflater(compressionLevel);
@@ -70,13 +71,16 @@ final class ChunkRewriter1_6_4 {
             throw new LegacyProtocolException("Chunk of " + length + " bytes, expected " + withSky + " or " + withoutSky);
         } else {
             // Not a layout we understand: pass it through untouched rather than corrupt it.
+            if (full) {
+                plants.unload(x, z);
+            }
             out.writeInt(compressedSize);
             out.writeBytes(in, dataIndex, compressedSize);
             return;
         }
 
         final boolean addSky = r1_2_5 && !sky && sections > 0;
-        if (rewriteColumn(data, 0, primary, add, sky, full) || addSky) {
+        if (rewriteColumn(x, z, 0, primary, add, sky, full) || addSky) {
             final int newSize = addSky ? deflateWithSky(0, length, sections) : deflate(length);
             out.writeInt(newSize);
             out.writeBytes(compressed, 0, newSize);
@@ -100,11 +104,14 @@ final class ChunkRewriter1_6_4 {
             throw new LegacyProtocolException("Chunk bulk metadata truncated");
         }
         final int metaIndex = in.readerIndex();
+        final int[] x = new int[count];
+        final int[] z = new int[count];
         final int[] primary = new int[count];
         final int[] add = new int[count];
         int total = 0;
         for (int i = 0; i < count; i++) {
-            in.skipBytes(8); // x, z
+            x[i] = in.readInt();
+            z[i] = in.readInt();
             primary[i] = in.readUnsignedShort();
             add[i] = in.readUnsignedShort();
             total += Integer.bitCount(primary[i]) * (BLOCKS + (sky ? 3 : 2) * NIBBLES)
@@ -113,7 +120,7 @@ final class ChunkRewriter1_6_4 {
 
         final int length = inflate(in, dataIndex, dataLength, total);
         if ((r1_2_5 || !sky && splitBulksWithoutSky) && length == total) {
-            splitBulk(in, metaIndex, count, primary, add, sky, packets);
+            splitBulk(count, x, z, primary, add, sky, packets);
             return;
         }
         if (r1_2_5) {
@@ -125,7 +132,7 @@ final class ChunkRewriter1_6_4 {
         if (length == total) {
             int offset = 0;
             for (int i = 0; i < count; i++) {
-                changed |= rewriteColumn(data, offset, primary[i], add[i], sky, true);
+                changed |= rewriteColumn(x[i], z[i], offset, primary[i], add[i], sky, true);
                 offset += Integer.bitCount(primary[i]) * (BLOCKS + (sky ? 3 : 2) * NIBBLES)
                     + Integer.bitCount(add[i]) * NIBBLES + 256;
             }
@@ -143,15 +150,16 @@ final class ChunkRewriter1_6_4 {
         out.writeBytes(in, metaIndex, count * 12);
     }
 
-    private void splitBulk(ByteBuf in, int metaIndex, int count, int[] primary, int[] add, boolean sky,
+    private void splitBulk(int count, int[] x, int[] z, int[] primary, int[] add, boolean sky,
                            LegacyPacketBuffer packets) {
         int offset = 0;
         for (int i = 0; i < count; i++) {
             final int sections = Integer.bitCount(primary[i]);
             final int length = sections * (BLOCKS + (sky ? 3 : 2) * NIBBLES) + Integer.bitCount(add[i]) * NIBBLES + 256;
-            rewriteColumn(data, offset, primary[i], add[i], sky, true);
+            rewriteColumn(x[i], z[i], offset, primary[i], add[i], sky, true);
             final ByteBuf out = packets.begin(0x33);
-            out.writeBytes(in, metaIndex + i * 12, 8); // x, z
+            out.writeInt(x[i]);
+            out.writeInt(z[i]);
             out.writeBoolean(true);
             out.writeShort(primary[i]);
             out.writeShort(add[i]);
@@ -162,12 +170,12 @@ final class ChunkRewriter1_6_4 {
         }
     }
 
-    boolean rewriteColumn(byte[] data, int base, int primary, int add, boolean sky, boolean full) {
+    private boolean rewriteColumn(int x, int z, int base, int primary, int add, boolean sky, boolean full) {
         final int sections = Integer.bitCount(primary);
         final int metaBase = base + sections * BLOCKS;
         final int addBase = base + sections * (BLOCKS + (sky ? 3 : 2) * NIBBLES);
         final int biomeBase = addBase + Integer.bitCount(add) * NIBBLES;
-        boolean changed = false;
+        boolean changed = plants.column(x, z, full, primary, data, base, metaBase);
         int section = 0;
         int addSection = 0;
         for (int y = 0; y < 16; y++) {

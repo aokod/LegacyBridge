@@ -70,8 +70,9 @@ public final class LegacySession {
     private ByteBuf held;
     private final BitSet warnedPacketIds = new BitSet();
 
-    private int protocol = -1;
+    private int protocol = LegacyProtocolVersion.UNKNOWN;
     private boolean utf;
+    private boolean heard;
     private String username;
     private String hostname;
     private int port;
@@ -106,6 +107,7 @@ public final class LegacySession {
             if (state == State.CLOSED) {
                 return;
             }
+            heard = true;
             if (inbound == null) {
                 inbound = alloc.heapBuffer(Math.max(256, in.readableBytes()));
             }
@@ -186,6 +188,10 @@ public final class LegacySession {
         }
         switch (state) {
             case HANDSHAKE -> {
+                if (id == 0x01) {
+                    loginWithoutHandshake(packet);
+                    return;
+                }
                 expect(id, 0x02);
                 if (isOldHandshake(packet)) {
                     oldHandshake(packet);
@@ -223,7 +229,8 @@ public final class LegacySession {
         hostname = LegacyTypes.readString(packet, 255);
         port = packet.readInt();
         debug("{} handshake: protocol {}, user {}, host {}:{}", connection, protocol, username, hostname, port);
-        if (refuseUnsupported()) {
+        if (!LegacyProtocolVersion.isSupported(protocol)) {
+            refuse(LegacyProtocolVersion.name(protocol));
             return;
         }
         verifyToken = LegacyCrypto.newVerifyToken();
@@ -236,17 +243,8 @@ public final class LegacySession {
         send(out);
     }
 
-    private boolean refuseUnsupported() {
-        final boolean alpha = utf && protocol > LegacyProtocolVersion.B1_4;
-        if (LegacyProtocolVersion.isSupported(protocol) && !alpha) {
-            return false;
-        }
-        refuse(alpha ? "Alpha" : LegacyProtocolVersion.name(protocol));
-        return true;
-    }
-
     private void refuse(String version) {
-        logger.info("Refused {} ({}): Minecraft {} is not supported", username, connection, version);
+        logger.info("Refused {} ({}): Minecraft {} is not supported", username == null ? "a player" : username, connection, version);
         kick(unsupportedVersionMessage(version));
     }
 
@@ -283,15 +281,26 @@ public final class LegacySession {
     }
 
     private void oldLogin(ByteBuf packet) {
-        protocol = packet.readInt();
-        if (refuseUnsupported()) {
+        final int number = packet.readInt();
+        protocol = LegacyProtocolVersion.ofLogin(number, utf);
+        if (protocol == LegacyProtocolVersion.UNKNOWN) {
+            refuse(utf ? "Alpha" : LegacyProtocolVersion.name(number));
             return;
         }
         final String name = readString(packet, 16);
-        if (!name.equals(username)) {
+        if (username == null) {
+            username = name;
+        } else if (!name.equals(username)) {
             throw new LegacyProtocolException("Login as " + name + " after a handshake as " + username);
         }
         startProxyLogin();
+    }
+
+    private void loginWithoutHandshake(ByteBuf packet) {
+        utf = true;
+        hostname = settings.defaultHost();
+        port = DEFAULT_PORT;
+        oldLogin(packet);
     }
 
     private void encryptionResponse(ByteBuf packet) {
@@ -369,7 +378,10 @@ public final class LegacySession {
                 return;
             }
         }
-        final LegacyPacketBuffer packets = steps.serverbound(packet);
+        toProxy(steps.serverbound(packet), forward);
+    }
+
+    private void toProxy(LegacyPacketBuffer packets, ByteBuf forward) {
         for (int i = 0; i < packets.size() && state != State.CLOSED; i++) {
             serverboundPacket(packets.packet(i), forward);
         }
@@ -379,6 +391,29 @@ public final class LegacySession {
         final LegacyPacketBuffer answers = steps.answers();
         if (answers.size() > 0) {
             send(alloc.heapBuffer(answers.buf().readableBytes()).writeBytes(answers.buf()));
+        }
+    }
+
+    public boolean canFallSilent() {
+        return protocol <= LegacyProtocolVersion.A1_0_17;
+    }
+
+    public void idle() {
+        if (state != State.PLAY || heard) {
+            heard = false;
+            return;
+        }
+        final ByteBuf forward = alloc.buffer();
+        try {
+            toProxy(steps.idle(), forward);
+        } catch (RuntimeException e) {
+            forward.clear();
+            protocolError("for the silent client", e);
+        }
+        if (forward.isReadable() && state != State.CLOSED) {
+            host.forwardToProxy(forward);
+        } else {
+            forward.release();
         }
     }
 
@@ -681,10 +716,10 @@ public final class LegacySession {
 
     private void writeKick(ByteBuf out, String legacyText) {
         String text = legacyText;
-        if (utf || protocol >= 0 && protocol <= LegacyProtocolVersion.R1_2_3) {
+        if (utf || protocol <= LegacyProtocolVersion.R1_2_3) {
             text = LegacyText.colorsOnly(text, 'f');
         }
-        if (utf || protocol >= 0 && protocol <= LegacyProtocolVersion.B1_7) {
+        if (utf || protocol <= LegacyProtocolVersion.B1_7) {
             text = Protocolb1_8_0_1Tob1_7_0_3.kickReason(text);
         }
         if (utf) {

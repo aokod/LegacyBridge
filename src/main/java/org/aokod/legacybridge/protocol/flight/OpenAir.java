@@ -2,8 +2,9 @@ package org.aokod.legacybridge.protocol.flight;
 
 import java.util.HashMap;
 import java.util.Map;
+import org.aokod.legacybridge.protocol.r1_2_1_3tor1_1.BlockWatcher;
 
-public final class OpenAir {
+public final class OpenAir implements BlockWatcher {
 
     public static final int HEIGHT = 128;
     private static final int SECTIONS = HEIGHT / 16;
@@ -15,18 +16,22 @@ public final class OpenAir {
         return (long) chunkX << 32 | chunkZ & 0xFFFFFFFFL;
     }
 
+    @Override
     public void clear() {
         columns.clear();
     }
 
+    @Override
     public void load(int chunkX, int chunkZ) {
         columns.put(key(chunkX, chunkZ), new long[SECTIONS][]);
     }
 
+    @Override
     public void unload(int chunkX, int chunkZ) {
         columns.remove(key(chunkX, chunkZ));
     }
 
+    @Override
     public void write(int chunkX, int chunkZ, boolean full, int primary, byte[] blocks) {
         final long[][] column = columns.get(key(chunkX, chunkZ));
         if (column == null) {
@@ -50,6 +55,7 @@ public final class OpenAir {
         }
     }
 
+    @Override
     public void set(int x, int y, int z, int id) {
         final long[][] column = columns.get(key(x >> 4, z >> 4));
         if (column == null || y >= HEIGHT) {

@@ -32,7 +32,7 @@ public final class LegacyPingListener {
             return;
         }
         final int client = clientProtocol.applyAsInt(event.getConnection());
-        final int reported = LegacyProtocolVersion.isSupported(client) ? client : protocol;
+        final int reported = client >= LegacyProtocolVersion.R1_5_2 && LegacyProtocolVersion.isSupported(client) ? client : protocol;
         final ServerPing ping = event.getPing();
         event.setPing(ping.asBuilder()
                 .version(new ServerPing.Version(reported, ping.getVersion().getName()))

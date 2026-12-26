@@ -2,6 +2,7 @@ package org.aokod.legacybridge.protocol;
 
 public final class LegacyProtocolVersion {
 
+    public static final int UNKNOWN = Integer.MAX_VALUE;
     public static final int R1_6_4 = 78;
     public static final int R1_6_2 = 74;
     public static final int R1_6_1 = 73;
@@ -23,6 +24,16 @@ public final class LegacyProtocolVersion {
     public static final int B1_3 = 9;
     public static final int B1_2 = 8;
     public static final int B1_1 = 7;
+    public static final int A1_2_6 = 6;
+    public static final int A1_2_3 = 5;
+    public static final int A1_2_2 = 4;
+    public static final int A1_2_1 = 3;
+    public static final int A1_1 = 2;
+    public static final int A1_0_17 = 1;
+    public static final int A1_0_16 = 0;
+    public static final int A1_0_15 = -1;
+    private static final int A1_0_16_SENT = 14;
+    private static final int A1_0_15_SENT = 13;
     static final String B1_1_02_NAME = "Beta 1.1_02";
 
     public static final int MODERN = 5;
@@ -37,7 +48,19 @@ public final class LegacyProtocolVersion {
             || protocol == R1_3_2 || protocol == R1_2_5 || protocol == R1_2_3
             || protocol == R1_1 || protocol == R1_0 || protocol == B1_8 || protocol == B1_7
             || protocol == B1_6 || protocol == B1_5 || protocol == B1_4 || protocol == B1_3
-            || protocol == B1_2 || protocol == B1_1;
+            || protocol == B1_2 || protocol == B1_1 || protocol == A1_2_6 || protocol == A1_2_3
+            || protocol == A1_2_2 || protocol == A1_2_1 || protocol == A1_1
+            || protocol == A1_0_17 || protocol == A1_0_16 || protocol == A1_0_15;
+    }
+
+    public static int ofLogin(int number, boolean utf) {
+        if (utf && number == A1_0_16_SENT) {
+            return A1_0_16;
+        }
+        if (utf && number == A1_0_15_SENT) {
+            return A1_0_15;
+        }
+        return number >= A1_0_17 && number <= R1_2_5 && isSupported(number) && utf == number <= B1_4 ? number : UNKNOWN;
     }
 
     public static String name(int protocol) {
@@ -63,7 +86,14 @@ public final class LegacyProtocolVersion {
             case B1_3 -> "Beta 1.3/1.3_01";
             case B1_2 -> "Beta 1.2-1.2_02";
             case B1_1 -> "Beta 1.0-1.1_01";
-            case 1, 2, 3, 4, 5, 6 -> "Alpha";
+            case A1_2_6 -> "Alpha 1.2.3_05-1.2.6";
+            case A1_2_3 -> "Alpha 1.2.3-1.2.3_04";
+            case A1_2_2 -> "Alpha 1.2.2";
+            case A1_2_1 -> "Alpha 1.2.0-1.2.1_01";
+            case A1_1 -> "Alpha 1.1.0-1.1.2_01";
+            case A1_0_17 -> "Alpha 1.0.17-1.0.17_04";
+            case A1_0_16 -> "Alpha 1.0.16-1.0.16_02";
+            case A1_0_15 -> "Alpha 1.0.15";
             default -> "legacy protocol " + protocol;
         };
     }

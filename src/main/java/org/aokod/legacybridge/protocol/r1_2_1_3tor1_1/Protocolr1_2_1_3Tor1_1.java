@@ -4,7 +4,6 @@ import io.netty.buffer.ByteBuf;
 import java.util.HashMap;
 import java.util.Map;
 import org.aokod.legacybridge.protocol.LegacyStep;
-import org.aokod.legacybridge.protocol.flight.OpenAir;
 import org.aokod.legacybridge.protocol.io.LegacyEntityData;
 import org.aokod.legacybridge.protocol.io.LegacyPacketBuffer;
 import org.aokod.legacybridge.protocol.io.LegacyTypes;
@@ -30,13 +29,13 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
     private final OldDoors doors = new OldDoors();
     private final OldChunkWriter chunks;
     private final boolean brightEnd;
-    private final OpenAir air;
+    private final BlockWatcher watcher;
     private final Map<Integer, Integer> standIns = new HashMap<>();
     private int dimension;
 
-    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel, boolean brightEnd, OpenAir air) {
+    public Protocolr1_2_1_3Tor1_1(int chunkCompressionLevel, boolean brightEnd, BlockWatcher watcher) {
         this.brightEnd = brightEnd;
-        this.air = air;
+        this.watcher = watcher;
         chunks = new OldChunkWriter(chunkCompressionLevel);
     }
 
@@ -83,18 +82,18 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
                 final int chunkZ = packet.getInt(base + 5);
                 if (packet.getBoolean(base + 9)) {
                     doors.load(chunkX, chunkZ);
-                    if (air != null) {
-                        air.load(chunkX, chunkZ);
+                    if (watcher != null) {
+                        watcher.load(chunkX, chunkZ);
                     }
                 } else {
                     doors.unload(chunkX, chunkZ);
-                    if (air != null) {
-                        air.unload(chunkX, chunkZ);
+                    if (watcher != null) {
+                        watcher.unload(chunkX, chunkZ);
                     }
                 }
                 out.add(packet);
             }
-            case 0x33 -> chunks.write(packet, dimension == 0, brightEnd && dimension == 1, doors, air, out);
+            case 0x33 -> chunks.write(packet, dimension == 0, brightEnd && dimension == 1, doors, watcher, out);
             case 0x34 -> multiBlockChange(packet, out);
             case 0x35 -> blockChange(packet, out);
             case 0x3D -> { // effect: int effect, int x, byte y, int z, int data
@@ -130,8 +129,8 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
     private void newWorld() {
         doors.clear();
         standIns.clear();
-        if (air != null) {
-            air.clear();
+        if (watcher != null) {
+            watcher.clear();
         }
     }
 
@@ -178,8 +177,8 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         final Map<Integer, Integer> column = doors.column(x >> 4, z >> 4);
         final int position = OldDoors.position(x, y, z);
         OldDoors.set(column, position, id, in.getUnsignedByte(base + 11));
-        if (air != null) {
-            air.set(x, y, z, id);
+        if (watcher != null) {
+            watcher.set(x, y, z, id);
         }
         if (!OldDoors.isDoor(id)) {
             if (y < HEIGHT) {
@@ -216,8 +215,8 @@ public final class Protocolr1_2_1_3Tor1_1 implements LegacyStep {
         for (int i = 0; i < count; i++) {
             final int record = in.getInt(records + i * 4);
             OldDoors.set(column, position(record), record >> 4 & 0xFF, record & 0xF);
-            if (air != null) {
-                air.set(chunkX << 4 | record >>> 28, record >> 16 & 0xFF, chunkZ << 4 | record >> 24 & 0xF, record >> 4 & 0xFF);
+            if (watcher != null) {
+                watcher.set(chunkX << 4 | record >>> 28, record >> 16 & 0xFF, chunkZ << 4 | record >> 24 & 0xF, record >> 4 & 0xFF);
             }
         }
         final int[] changes = new int[count * 2];

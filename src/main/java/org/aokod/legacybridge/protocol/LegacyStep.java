@@ -12,6 +12,9 @@ public interface LegacyStep {
     default void answer(LegacyPacketBuffer out) {
     }
 
+    default void idle(LegacyPacketBuffer out) {
+    }
+
     default void release() {
     }
 }

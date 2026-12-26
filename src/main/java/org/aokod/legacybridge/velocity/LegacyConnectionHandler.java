@@ -8,7 +8,9 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.Attribute;
 import io.netty.util.AttributeKey;
+import io.netty.util.concurrent.Future;
 import java.net.SocketAddress;
+import java.util.concurrent.TimeUnit;
 import org.aokod.legacybridge.protocol.LegacyProtocolVersion;
 import org.aokod.legacybridge.protocol.LegacySession;
 import org.aokod.legacybridge.protocol.crypto.ServerKeys;
@@ -27,6 +29,7 @@ public final class LegacyConnectionHandler extends ChannelDuplexHandler implemen
     private final Logger logger;
     private ChannelHandlerContext ctx;
     private LegacySession session;
+    private Future<?> idle;
 
     public LegacyConnectionHandler(ServerKeys keys, LegacySession.Settings settings, Logger logger) {
         this.keys = keys;
@@ -53,7 +56,7 @@ public final class LegacyConnectionHandler extends ChannelDuplexHandler implemen
             buf.release();
             return;
         }
-        if (buf.getUnsignedByte(buf.readerIndex()) != 0x02) {
+        if (!isLogin(buf.getUnsignedByte(buf.readerIndex()))) {
             final int pingProtocol = pingProtocol(buf);
             if (pingProtocol >= 0) {
                 ctx.channel().attr(PING_PROTOCOL).set(pingProtocol);
@@ -67,6 +70,10 @@ public final class LegacyConnectionHandler extends ChannelDuplexHandler implemen
         }
         session = new LegacySession(this, ctx.alloc(), keys, settings, logger, describe(ctx.channel().remoteAddress()));
         session.onClientBytes(buf);
+    }
+
+    private static boolean isLogin(int first) {
+        return first == 0x02 || first == 0x01;
     }
 
     @Override
@@ -92,17 +99,23 @@ public final class LegacyConnectionHandler extends ChannelDuplexHandler implemen
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
-        if (session != null) {
-            session.release();
-        }
+        release();
     }
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+        release();
+        super.channelInactive(ctx);
+    }
+
+    private void release() {
+        if (idle != null) {
+            idle.cancel(false);
+            idle = null;
+        }
         if (session != null) {
             session.release();
         }
-        super.channelInactive(ctx);
     }
 
     // LegacySession.Host
@@ -118,6 +131,9 @@ public final class LegacyConnectionHandler extends ChannelDuplexHandler implemen
         if (legacy.get() == null) { // the first frames are the handshake and login start
             legacy.set(session.protocol());
             ctx.channel().attr(FORMER_LEGACY_PROTOCOL).set(session.protocol());
+            if (session.canFallSilent()) {
+                idle = ctx.executor().scheduleAtFixedRate(session::idle, 1, 1, TimeUnit.SECONDS);
+            }
         }
         ctx.fireChannelRead(frames);
     }
